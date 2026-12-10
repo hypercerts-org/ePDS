@@ -7,6 +7,22 @@ arising from wrapping the PDS and modifying its behavior.
 
 Any upstream version bump should be checked against this list.
 
+## Last verified against
+
+`@atproto/pds` 0.6.6, `@atproto/oauth-provider` 0.29.2 and
+`@atproto/oauth-provider-ui` 0.11.6 (before: 0.5.66, 0.27.3 and 0.11.2).
+
+- **Items 1–4, 6–10, 12, 15, 16 and 19:** re-checked by diffing the upstream
+  packages and by a runtime probe that makes the epds-callback handler's calls
+  (device, account, request and client managers, `HandleUnavailableError`)
+  against 0.5.66, 0.5.70, 0.6.0 and 0.6.6. For 15–16 a headless Chrome run
+  through the real `/oauth/authorize` flow (untrusted loopback client, mock
+  PLC) passed on 0.6.6. Trusted-client branding and session reuse were not run;
+  the Atmosphere in a Box suite covers them.
+- **Items 5, 11 and 13:** only indirectly, through `pnpm typecheck` and the
+  package diff.
+- **Items 14, 17, 18 and 20:** ePDS-internal or dead code; not re-read.
+
 ## Critical Risk (core authorization flow breaks)
 
 ### 1. `provider.requestManager` — not re-exported
@@ -304,7 +320,7 @@ Middleware intercepts HTML responses for `GET /oauth/authorize` and
 (a) appends each bound account's email next to its handle in the chooser UI,
 (b) hides upstream's "Sign up" button on the chooser (ePDS routes signup
 through auth-service, not upstream), and (c) rebinds upstream's "Another
-account" control (a native `<button>` in provider UI 0.10.3 and 0.11.2, previously
+account" control (a native `<button>` in provider UI 0.10.3 through 0.11.6, previously
 `<div role="button">`) with a capture-phase click listener that hard-navigates to
 `auth.<host>/oauth/authorize?prompt=login&<orig params>`, beating React's
 delegated root-level click handler and preventing the SPA from swapping
@@ -363,6 +379,16 @@ account" escape hatch.
 "manage" page with an email one-time-code toggle backed by
 `/oauth/api/enable-email-otp` and `/disable-email-otp`; ePDS does not hide it.
 DOM behaviour needs an AiaB/browser run to confirm.
+
+**Provider UI 0.11.6:** in headless Chrome against a real pds-core build, the
+chooser showed each account's email, and the
+`button[aria-label="Sign in to an account that is not listed"]` control still
+hard-navigated away (the rebind). The consent screen has round icon badges on
+permission rows and the same `Authorize`, `Deny access` and `Back` buttons;
+clicking `Authorize` returned a code that exchanged for a token. The "I trust
+this app with sensitive access" tick appears only for `identity:*` or universal
+`space:` scopes; the scopes checked (`atproto include:org.hypercerts.authWrite`
+and its sibling) use neither.
 
 ### 17. `dev-id` cookie detection on the auth-service side
 

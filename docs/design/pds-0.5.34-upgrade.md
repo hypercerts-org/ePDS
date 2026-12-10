@@ -575,8 +575,140 @@ files, or take an online snapshot with `sqlite3 account.sqlite ".backup
 'account.snapshot.sqlite'"` (or `VACUUM INTO`). A plain file copy of a running
 database can be inconsistent.
 
+This describes the 0.5.34 → 0.5.66 hop. For 0.5.66 → 0.6.x see
+[the 0.6.6 follow-up](#follow-up-upgrade-to-atprotopds-066) below.
+
 ### Not verified here
 
 Full AiaB e2e (including the trusted-client consent-skip scenario in
 `features/consent-screen.feature` and the chooser scenarios), Google sign-in,
 and real-browser chooser DOM behaviour were not run as part of the code change.
+
+## Follow-up: upgrade to @atproto/pds 0.6.6
+
+ePDS moved from `@atproto/pds` 0.5.66 to 0.6.6 with `@atproto/oauth-provider`
+0.29.2 and `@atproto/oauth-provider-ui` 0.11.6, all exact pins in
+`packages/pds-core/package.json` and upgraded together (PDS 0.6.6 depends on
+provider `^0.29.2`, which pins UI 0.11.6 exactly). **No change to
+`packages/*/src`:** every `@atproto/*` import still type-checks, and the call
+shapes catalogued in [`pds-white-boxing.md`](pds-white-boxing.md) behaved the
+same in a probe against 0.5.66 and 0.6.6. The change is the three pins, the regenerated `pnpm-lock.yaml` (only
+those three importer entries change; 45 packages added, 118 removed, mostly the
+OpenTelemetry auto-instrumentations that PDS no longer pulls in; none of the
+added packages has an install script) and the notes below. Node floor
+(`^22.22.3 || ^24.11.1 || >=25.1.0`) and Dockerfiles are unchanged.
+
+### What changes for operators
+
+| Change upstream                                                                   | ePDS handling                                                                                                                                                                                   |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.5.69: background **spaces migration**, enabled by default                       | Left at the default. One PLC operation and one `#identity` event per existing account; see below and [`configuration.md`](configuration.md#spaces-migration-background-plc-writer)              |
+| 0.5.69 / 0.6.0: `account.sqlite` migrations 009 and 010; actor-store `002-spaces` | Additive (001–008 untouched). ePDS reads and writes only `account` and `account_device` / `authorization_request`, whose schemas are unchanged                                                  |
+| 0.6.2: hostnames of user-supplied URLs resolve through `dns.Resolver`             | No `/etc/hosts` lookups. `PDS_USE_SYSTEM_DNS_LOOKUP=true` reverts. Not used when `PDS_DISABLE_SSRF_PROTECTION` is set (the AiaB stack sets it)                                                  |
+| Provider UI 0.11.3 → 0.11.6: redesigned consent rows                              | Same buttons (`Authorize`, `Deny access`, `Back`) and the same chooser control that `chooser-enrichment.ts` hooks. Trusted clients that style consent rows by selector should be checked on dev |
+| 0.6.0: about 30 `com.atproto.space.*` methods, a 10 s notification timer          | Only used by spaces clients; ePDS requests no `space:` scopes. The timer does one `UPDATE` per tick on `account.sqlite`                                                                         |
+
+`@atproto-labs/fetch-node` in `packages/shared` stays at 0.5.0; PDS 0.6.x
+brings its own 0.6.0 copy. ePDS's own safe fetch is therefore unchanged.
+
+### Spaces migration
+
+0.5.69 (not 0.6.0) introduced it. On every start, pds-core (default
+`PDS_SPACES_MIGRATION=enabled`):
+
+1. migrates each account's `store.sqlite` and creates a P-256 KEM key in a new
+   `kem_key` file in the account's directory;
+2. after a random delay of up to 24 hours, publishes the key with a PLC
+   `updateData` operation signed by the PDS rotation key, one account every
+   4.5 s, then emits an `#identity` event for it;
+3. records accounts it cannot publish for as `unpublishable` with a reason (a
+   `did:web` DID, a tombstoned DID, a DID whose `rotationKeys` lack the PDS key
+   or whose signing key is not this PDS's) instead of retrying them. Only
+   `did-web` and `tombstoned` are final: the other two stay queued for an
+   operator to re-check with `internal.pds.checkSpacesMigration`. The
+   `did:web`, tombstone and rotation-key paths were read from source, not run.
+
+The start time of step 2 is chosen on the first boot and stored, so a restart
+or a rollback and roll-forward does not re-roll the delay;
+`PDS_SPACES_MIGRATION_JITTER_WINDOW_MS` only matters before that first boot. The
+PDS's own subsystem loggers are off unless `LOG_ENABLED=true`, so at the default
+log settings none of this appears in logs: use `/xrpc/_health`.
+
+New accounts get the key in their genesis PLC operation. Both PLC servers
+tested (the current `did-method-plc` image and the exact image Atmosphere in a
+Box pins) accepted genesis operations and updates carrying `atproto_kem`. In
+a sample of 1,000 operations from plc.directory's export (2026-12-08), 920
+carried `atproto_kem`, from Bluesky's own PDS hosts and two third-party hosts.
+`rotate-plc-key.ts` (with `@did-plc/lib` 0.0.4) preserved `atproto_kem` and
+both rotation keys on six DIDs that already had it, so the script needed no
+change. With `PDS_SPACES_MIGRATION=disabled`, scratch runs made no PLC writes
+and old accounts still wrote and listed records (their stores migrate on first
+access); disabling is an option, not the plan. Measured on at most 291
+accounts against a mock PLC: sweep time at production size, real PLC rate
+limits and live-traffic impact are unmeasured. Do not set `PDS_SPACES_MIGRATION=complete` until `/xrpc/_health`
+shows every account published: from then on, activating an account on a PDS
+without an entryway requires its DID document to match the local KEM key (read
+from the upstream changelog, not run).
+
+### Rollback
+
+0.6.x migrates `account.sqlite` to 010 and each actor store to `002-spaces`.
+Unlike 0.5.34 → 0.5.66, **`@atproto/pds` 0.5.66 started on data migrated by
+0.6.0 and 0.6.6** (upstream's tolerant migrator, shipped in 0.5.62). On scratch
+data seeded by 0.5.66, migrated by 0.6.0, then started again on 0.5.66, these
+worked: the existing-user epds-callback, `createSession`, `createRecord` and
+`listRecords`, and creating a new account. An account created on 0.5.66 during
+the rollback was picked up and published after rolling forward to 0.6.6.
+
+Limits:
+
+- Only those flows ran, plus `deleteAccount` of a migrated account on 0.5.66,
+  which worked. Blobs, deactivated or taken-down accounts and large stores were
+  not tried.
+- 0.5.66 does not update the migration's counters, so an account deleted while
+  rolled back leaves `/xrpc/_health` counting one account too many after the
+  roll-forward. Run `internal.pds.recountSpacesMigration` (a dry run unless
+  `{"fix": true}`) before trusting the counters, in particular before setting
+  `PDS_SPACES_MIGRATION=complete`.
+- `@atproto/pds` 0.5.61 and older still refuse migrated data, so rolling back
+  to them still means restoring a pre-upgrade snapshot.
+- A rollback does not undo PLC changes or `#identity` events already
+  published, and a KEM key already named in a DID document stays there.
+- Restoring a pre-upgrade snapshot after the publisher has run leaves DID
+  documents that name KEM keys whose `kem_key` files are not in the restored
+  volume. This was not tested.
+
+### Backups
+
+Snapshot the whole data volume before the first boot of any 0.6.x process, not
+only `account.sqlite`. That includes running `backfill:email-confirmed` from the
+new build, which runs the account-database migrations without starting the
+migration worker. Take the account database with any `-wal` and `-shm` files
+(or an online `sqlite3 account.sqlite ".backup 'account.snapshot.sqlite'"`),
+plus `actors/`: each account's `store.sqlite` and `kem_key`, and
+`actors/reserved_kem_keys/`. The account-database snapshot advice above still
+applies; the actor stores are now migrated too. After the cutover, keep the
+`kem_key` files in every backup so a restored account keeps the key its DID
+document names.
+
+Budget disk for the migration: each account's `store.sqlite` grows from about
+100 KB to about 196 KB (about 96 KiB; 10 tables become 19), measured on empty
+accounts and on 291 scratch accounts. 10,000 accounts would add about 1 GB
+(arithmetic, not measured at that scale).
+
+### Verified and not verified here
+
+Run on a fresh copy of this tree with the three new pins: typecheck, unit
+tests, lint, format and coverage; `docker build -f Dockerfile.pds` with
+`--frozen-lockfile` and a start on Node 22.24.0. Also run against the built
+pds-core on 0.6.6 and, as a control, 0.5.66, with a mock PLC: a real browser
+flow for an untrusted loopback client (PAR, `/oauth/epds-callback`, the chooser
+with ePDS's email enrichment and its "not listed" rebind, `/oauth/authorize`,
+the `Authorize` click, code and token exchange), a new-account callback, and
+the test hooks.
+
+Not run: the Atmosphere in a Box suite and the Railway PR-clone job (CI), a
+trusted client with `branding.css` on UI 0.11.6, session reuse, and rendering of
+real permission sets (the e2e assertion on the "Manage your Hypercerts data"
+heading is checked statically only). Node 22.22.3 itself was not run. No
+production data or configuration was read.
