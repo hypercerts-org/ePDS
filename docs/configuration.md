@@ -88,8 +88,10 @@ N × 4.5 s with the defaults. Several pds-core replicas share the work safely.
 
 Progress is reported under `spacesMigration` in `GET /xrpc/_health` (the
 upstream PDS health route, separate from ePDS's `/health`): `publisher` is
-`waiting` (before the start delay), `running`, `backoff`, `idle` (nothing left
-to publish), `disabled` or `complete`, next to counters such as `total`,
+`waiting` (before the start delay), `running`, `backoff`, `idle` (no account is
+due right now; the publisher keeps polling, so accounts waiting for a retry or
+leased by another replica can still be published later), `disabled` or
+`complete`, next to counters such as `total`,
 `storesMigrated`, `keysPublished`, `unpublishable`, `failing` and
 `sweepFailing`. Watch those: the PDS's own subsystem loggers, which write the
 per-account lines, are silent unless `LOG_ENABLED=true` (`LOG_SYSTEMS` filters
