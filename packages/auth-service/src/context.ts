@@ -44,6 +44,13 @@ export interface AuthServiceConfig {
    * line falls back to "the Terms of Use and Privacy Policy".
    */
   legalEntityName?: string
+  /**
+   * Optional Plausible v3 script URL (e.g.
+   * `https://analytics.hypercerts.org/js/pa-XXXX.js`). When unset or invalid,
+   * the first-party analytics proxy, page script tags, and server-side event
+   * tracking stay disabled.
+   */
+  plausibleScriptUrl?: string
 }
 
 const logger = createLogger('auth-service')

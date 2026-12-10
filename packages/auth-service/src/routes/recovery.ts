@@ -29,6 +29,7 @@ import {
 } from '../lib/page-helpers.js'
 import { renderError } from '../lib/render-error.js'
 import { AUTH_FLOW_COOKIE, AUTH_FLOW_TTL_MS } from '../lib/auth-flow.js'
+import { renderAnalyticsHeadTags, trackServerEvent } from '../lib/analytics.js'
 import { heartbeatEnabledFor } from './login-page.js'
 
 const logger = createLogger('auth:recovery')
@@ -142,6 +143,11 @@ export function createRecoveryRouter(
     }
 
     // Look up backup email - ALWAYS show OTP form (anti-enumeration)
+    trackServerEvent('Recovery started', {
+      domain: ctx.config.hostname,
+      path: '/auth/recover',
+      req,
+    })
     const did = ctx.db.getDidByBackupEmail(email)
 
     if (did) {
@@ -268,6 +274,11 @@ export function createRecoveryRouter(
         { email },
         'Recovery OTP verified, redirecting to /auth/complete',
       )
+      trackServerEvent('Recovery verified', {
+        domain: ctx.config.hostname,
+        path: '/auth/recover/verify',
+        req,
+      })
       res.redirect(303, '/auth/complete')
     } catch (err: unknown) {
       logger.warn({ err, email }, 'Recovery OTP verification failed')
@@ -334,7 +345,7 @@ export function renderRecoveryForm(opts: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}
+  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}${renderAnalyticsHeadTags()}
   <title>Account Recovery</title>
   <style>${CSS}</style>${renderOptionalStyleTag(opts.customCss)}
 </head>
@@ -430,7 +441,7 @@ export function renderRecoveryOtpForm(opts: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}
+  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}${renderAnalyticsHeadTags()}
   <title>Enter recovery code</title>
   <style>${CSS}</style>${renderOptionalStyleTag(opts.customCss)}
 </head>

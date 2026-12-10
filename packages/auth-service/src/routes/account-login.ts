@@ -22,6 +22,7 @@ import type { AuthServiceContext } from '../context.js'
 import { buildOtpInputFilter, buildOtpInputProps } from '../otp-input.js'
 import type { BetterAuthInstance } from '../better-auth.js'
 import { POWERED_BY_CSS, POWERED_BY_HTML } from '../lib/page-helpers.js'
+import { renderAnalyticsHeadTags, trackServerEvent } from '../lib/analytics.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
 import {
   EMAIL_TYPO_GUARD_CSS,
@@ -143,6 +144,11 @@ export function createAccountLoginRouter(
       if (setCookie) {
         res.setHeader('Set-Cookie', setCookie)
       }
+      trackServerEvent('Account login', {
+        domain: ctx.config.hostname,
+        path: '/account/verify-otp',
+        req,
+      })
       res.redirect(303, '/account')
       return
     } catch (err: unknown) {
@@ -177,7 +183,7 @@ function renderLoginForm(opts: { csrfToken: string; error?: string }): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon.svg" media="(prefers-color-scheme: light)" type="image/svg+xml">
-  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">${renderAnalyticsHeadTags()}
   <title>Account Settings - Sign In</title>
   <style>${CSS}</style>
 </head>
@@ -223,7 +229,7 @@ function renderOtpForm(opts: {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon.svg" media="(prefers-color-scheme: light)" type="image/svg+xml">
-  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">${renderAnalyticsHeadTags()}
   <title>Enter your code</title>
   <style>${CSS}</style>
 </head>

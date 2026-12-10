@@ -20,6 +20,7 @@ import { getHandleByDid } from '../lib/get-handle-by-did.js'
 import { ensurePdsUrl } from '../lib/pds-url.js'
 import { renderError } from '../lib/render-error.js'
 import { POWERED_BY_CSS, POWERED_BY_HTML } from '../lib/page-helpers.js'
+import { renderAnalyticsHeadTags, trackServerEvent } from '../lib/analytics.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
 
 const logger = createLogger('auth:account-settings')
@@ -149,6 +150,11 @@ export function createAccountSettingsRouter(
           pdsDomain: ctx.config.pdsHostname,
         })
 
+        trackServerEvent('Backup email added', {
+          domain: ctx.config.hostname,
+          path: '/account/backup-email/add',
+          req,
+        })
         res.redirect(303, '/account?success=backup_added')
       } catch (err) {
         logger.error({ err }, 'Failed to add backup email')
@@ -174,7 +180,7 @@ export function createAccountSettingsRouter(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon.svg" media="(prefers-color-scheme: light)" type="image/svg+xml">
-  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">${renderAnalyticsHeadTags()}
   <title>Verify Backup Email</title>
   <style>${SETTINGS_CSS}</style>
 </head>
@@ -210,6 +216,11 @@ export function createAccountSettingsRouter(
     const verified = ctx.db.verifyBackupEmail(tokenHash)
 
     if (verified) {
+      trackServerEvent('Backup email verified', {
+        domain: ctx.config.hostname,
+        path: '/account/backup-email/verify',
+        req,
+      })
       res.redirect(303, '/account?success=backup_verified')
     } else {
       res.redirect(303, '/account?error=verify_failed')
@@ -232,6 +243,11 @@ export function createAccountSettingsRouter(
       )
       if (did && email) {
         ctx.db.removeBackupEmail(did, email)
+        trackServerEvent('Backup email removed', {
+          domain: ctx.config.hostname,
+          path: '/account/backup-email/remove',
+          req,
+        })
       }
       res.redirect(303, '/account')
     },
@@ -248,6 +264,11 @@ export function createAccountSettingsRouter(
           await auth.api.revokeSession({
             body: { token: tokenToRevoke },
             headers: fromNodeHeaders(req.headers),
+          })
+          trackServerEvent('Session revoked', {
+            domain: ctx.config.hostname,
+            path: '/account/session/revoke',
+            req,
           })
         } catch (err) {
           logger.warn({ err }, 'Failed to revoke session')
@@ -266,6 +287,11 @@ export function createAccountSettingsRouter(
         await auth.api.revokeSessions({
           headers: fromNodeHeaders(req.headers),
         })
+        trackServerEvent('All sessions revoked', {
+          domain: ctx.config.hostname,
+          path: '/account/sessions/revoke-all',
+          req,
+        })
       } catch (err) {
         logger.warn({ err }, 'Failed to revoke all sessions')
       }
@@ -278,6 +304,11 @@ export function createAccountSettingsRouter(
     try {
       await auth.api.signOut({
         headers: fromNodeHeaders(req.headers),
+      })
+      trackServerEvent('Sign out', {
+        domain: ctx.config.hostname,
+        path: '/account/logout',
+        req,
       })
     } catch {
       /* ignore */
@@ -345,6 +376,11 @@ export function createAccountSettingsRouter(
           return
         }
 
+        trackServerEvent('Handle updated', {
+          domain: ctx.config.hostname,
+          path: '/account/handle',
+          req,
+        })
         res.redirect(303, '/account?success=handle_updated')
       } catch (err) {
         logger.error({ err }, 'Failed to update handle')
@@ -418,6 +454,11 @@ export function createAccountSettingsRouter(
           /* ignore */
         }
 
+        trackServerEvent('Account deleted', {
+          domain: ctx.config.hostname,
+          path: '/account/delete',
+          req,
+        })
         res.type('html').send(renderDeletedPage())
       } catch (err) {
         logger.error({ err }, 'Failed to delete account')
@@ -490,7 +531,7 @@ function renderSettingsPage(opts: {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon.svg" media="(prefers-color-scheme: light)" type="image/svg+xml">
-  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">${renderAnalyticsHeadTags()}
   <title>Account Settings</title>
   <style>${SETTINGS_CSS}</style>
 </head>
@@ -572,7 +613,7 @@ function renderDeletedPage(): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon.svg" media="(prefers-color-scheme: light)" type="image/svg+xml">
-  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-dark.svg" media="(prefers-color-scheme: dark)" type="image/svg+xml">${renderAnalyticsHeadTags()}
   <title>Account Deleted</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }

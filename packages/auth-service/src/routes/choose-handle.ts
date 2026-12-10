@@ -39,6 +39,11 @@ import {
   POWERED_BY_CSS,
   POWERED_BY_HTML,
 } from '../lib/page-helpers.js'
+import {
+  renderAnalyticsHeadTags,
+  safeClientHost,
+  trackServerEvent,
+} from '../lib/analytics.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
 
 const logger = createLogger('auth:choose-handle')
@@ -78,6 +83,12 @@ export function createChooseHandleRouter(
     const flowId = asRequestString(req.cookies[AUTH_FLOW_COOKIE])
     if (!flowId) {
       logger.warn('No epds_auth_flow cookie on choose-handle')
+      trackServerEvent('Sign in timed out', {
+        domain: ctx.config.hostname,
+        path: '/auth/choose-handle',
+        props: { stage: 'choose_handle' },
+        req,
+      })
       // No clientId in scope; clean-exit falls through to a Start
       // Over page with no recoverable button.
       await cleanExit({
@@ -96,6 +107,12 @@ export function createChooseHandleRouter(
     if (!flow) {
       logger.warn({ flowId }, 'auth_flow not found or expired on choose-handle')
       res.clearCookie(AUTH_FLOW_COOKIE)
+      trackServerEvent('Sign in timed out', {
+        domain: ctx.config.hostname,
+        path: '/auth/choose-handle',
+        props: { stage: 'choose_handle' },
+        req,
+      })
       await cleanExit({
         res,
         clientId: null,
@@ -470,6 +487,13 @@ export function createChooseHandleRouter(
       { email, flowId, fullHandle },
       'Handle chosen: redirecting to epds-callback',
     )
+    const clientHost = safeClientHost(flow.clientId)
+    trackServerEvent('Handle chosen', {
+      domain: ctx.config.hostname,
+      path: '/auth/choose-handle',
+      props: clientHost ? { client: clientHost } : undefined,
+      req,
+    })
     res.redirect(
       303,
       `${ctx.config.pdsPublicUrl}/oauth/epds-callback?${params.toString()}`,
@@ -564,7 +588,7 @@ export function renderChooseHandlePage(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${renderFaviconTag(customFaviconUrl, customFaviconUrlDark)}
+  ${renderFaviconTag(customFaviconUrl, customFaviconUrlDark)}${renderAnalyticsHeadTags()}
   <title>Choose your handle</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }

@@ -78,6 +78,11 @@ import {
   renderOptionalStyleTag,
   renderFaviconTag,
 } from '../lib/page-helpers.js'
+import {
+  renderAnalyticsHeadTags,
+  safeClientHost,
+  trackServerEvent,
+} from '../lib/analytics.js'
 import { renderError } from '../lib/render-error.js'
 import {
   EMAIL_TYPO_GUARD_CSS,
@@ -427,6 +432,13 @@ export function createLoginPageRouter(
         { requestUri, clientId, target },
         'HYPER-268 session reuse: device session detected, redirecting to pds-core',
       )
+      const reusedClientHost = safeClientHost(clientId)
+      trackServerEvent('Session reused', {
+        domain: ctx.config.hostname,
+        path: '/oauth/authorize',
+        props: reusedClientHost ? { client: reusedClientHost } : undefined,
+        req,
+      })
       res.redirect(302, target)
       return
     }
@@ -578,6 +590,16 @@ export function createLoginPageRouter(
           { flowId, clientId, provider: startSocialProvider },
           'Starting social sign-in: redirecting to the provider',
         )
+        const socialClientHost = safeClientHost(effectiveClientId)
+        trackServerEvent('Auth started', {
+          domain: ctx.config.hostname,
+          path: '/oauth/authorize',
+          props: {
+            initial_step: 'social',
+            ...(socialClientHost ? { client: socialClientHost } : {}),
+          },
+          req,
+        })
         res.redirect(302, start.url)
         return
       }
@@ -654,6 +676,19 @@ export function createLoginPageRouter(
       },
       'Serving login page for auth_flow',
     )
+
+    if (!existingFlow) {
+      const startClientHost = safeClientHost(effectiveClientId)
+      trackServerEvent('Auth started', {
+        domain: ctx.config.hostname,
+        path: '/oauth/authorize',
+        props: {
+          initial_step: initialStep,
+          ...(startClientHost ? { client: startClientHost } : {}),
+        },
+        req,
+      })
+    }
 
     // The page inlines the client's PAR state for the Atmosphere hand-off;
     // keep it out of browser and proxy caches.
@@ -915,7 +950,7 @@ export function renderLoginPage(input: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}
+  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}${renderAnalyticsHeadTags()}
   <title>Sign in to ${escapeHtml(appName)}</title>
   <style>
     :root { --muted-foreground: #666; --input-bg: #ffffff; --input-border: #e5e5e5; --page-bg: #E8E8E8; --card-bg: #F8F8F8; --card-border: #E5E5E5; --btn-secondary-border: #e5e5e5; --focus-border: ${brandColor}; }

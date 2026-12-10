@@ -23,7 +23,13 @@ import {
   RESEND_WEBHOOK_PATH,
 } from './routes/resend-webhook.js'
 import { createRootRouter } from './routes/root.js'
+import { createAnalyticsRouter } from './routes/analytics.js'
 import { createTestHooksRouter } from './routes/test-hooks.js'
+import {
+  ANALYTICS_EVENT_PATH,
+  ANALYTICS_SCRIPT_PATH,
+  parsePlausibleConfig,
+} from './lib/analytics.js'
 import { installTestGoogleTokenEndpoint } from './lib/test-google-token.js'
 import { resolveAuthPort } from './lib/resolve-port.js'
 import { createSecurityHeadersMiddleware } from './lib/security-headers.js'
@@ -74,6 +80,24 @@ export function createAuthService(config: AuthServiceConfig): {
         config.otpCharset,
       ),
     )
+  }
+
+  // Optional first-party Plausible Analytics proxy (/m/s.js and /m/e).
+  // Mounted before express.json() and csrfProtection() because Plausible's
+  // browser beacon POSTs text/plain without a CSRF token; the router strips
+  // all cookies and only proxies to the configured Plausible origin.
+  const plausibleConfig = parsePlausibleConfig(
+    config.plausibleScriptUrl ?? process.env.PLAUSIBLE_SCRIPT_URL,
+  )
+  if (plausibleConfig) {
+    const analyticsRateLimit = requestRateLimit({
+      windowMs: 60_000,
+      maxRequests: 120,
+      keyPrefix: 'analytics',
+    })
+    app.use(ANALYTICS_SCRIPT_PATH, analyticsRateLimit)
+    app.use(ANALYTICS_EVENT_PATH, analyticsRateLimit)
+    app.use(createAnalyticsRouter(plausibleConfig))
   }
 
   // Middleware
@@ -204,6 +228,7 @@ async function main() {
     termsOfServiceUrl: process.env.PDS_TERMS_OF_SERVICE_URL || undefined,
     privacyPolicyUrl: process.env.PDS_PRIVACY_POLICY_URL || undefined,
     legalEntityName: process.env.PDS_LEGAL_ENTITY_NAME || undefined,
+    plausibleScriptUrl: process.env.PLAUSIBLE_SCRIPT_URL || undefined,
   }
 
   logger.info(
