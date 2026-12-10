@@ -59,6 +59,65 @@ marked `[shared]` in the per-package `.env.example` files.
 | `EPDS_INVITE_CODE`                          | Pre-generated invite code for account creation (see [deployment.md](deployment.md#invite-codes))                                                      |
 | `PDS_INVITE_REQUIRED`                       | Whether invite codes are required for account creation (default `true`)                                                                               |
 
+### Spaces migration (background PLC writer)
+
+Since `@atproto/pds` 0.5.69, pds-core prepares every existing account for AT
+Protocol "spaces" in the background. ePDS does not use spaces: **leave these
+variables unset** (the defaults) on dev and production. For each account the
+job:
+
+- migrates the account's own database (`store.sqlite`);
+- creates an encryption (KEM) key in a new `kem_key` file next to it
+  (`<PDS_DATA_DIRECTORY>/actors/<xx>/<did>/kem_key`);
+- publishes the key to the account's DID document with one PLC `updateData`
+  operation signed by `PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX`;
+- emits one `#identity` event on the firehose.
+
+New accounts get the KEM key in their genesis PLC operation instead. The first
+publish waits a random delay of up to `PDS_SPACES_MIGRATION_JITTER_WINDOW_MS`
+(chosen once and saved across restarts); after that one account is published
+every `PDS_SPACES_MIGRATION_PUBLISH_INTERVAL_MS`, so N accounts take roughly
+N × 4.5 s with the defaults. Several pds-core replicas share the work safely.
+
+| Variable                                   | Description                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PDS_SPACES_MIGRATION`                     | `enabled` (default) runs the job. `disabled` pauses it: no migration PLC writes or `#identity` events (old account databases then migrate lazily on first access). `complete` also stops it and makes account activation require a matching KEM key; set it only after `/xrpc/_health` shows every account published. Any other value fails startup. |
+| `PDS_SPACES_MIGRATION_JITTER_WINDOW_MS`    | Window for the random delay before the first publish, in ms (default `86400000`, 24 h). The start time is chosen on the first boot that runs the migration and saved; changing this later does not re-roll it, so set it before that boot if you want a different delay.                                                                             |
+| `PDS_SPACES_MIGRATION_PUBLISH_INTERVAL_MS` | Delay between key publications, in ms (default `4500`). The job backs off by itself when the PLC directory pushes back.                                                                                                                                                                                                                              |
+| `PDS_SPACES_MIGRATION_SWEEP_INTERVAL_MS`   | Delay between local account-database preparations, in ms (default `25`).                                                                                                                                                                                                                                                                             |
+
+Progress is reported under `spacesMigration` in `GET /xrpc/_health` (the
+upstream PDS health route, separate from ePDS's `/health`): `publisher` is
+`waiting` (before the start delay), `running`, `backoff`, `idle` (no account is
+due right now; the publisher keeps polling, so accounts waiting for a retry or
+leased by another replica can still be published later), `disabled` or
+`complete`, next to counters such as `total`,
+`storesMigrated`, `keysPublished`, `unpublishable`, `failing` and
+`sweepFailing`. Watch those: the PDS's own subsystem loggers, which write the
+per-account lines, are silent unless `LOG_ENABLED=true` (`LOG_SYSTEMS` filters
+them).
+
+Accounts the PDS cannot publish for (a `did:web` DID, a tombstoned DID, or a
+DID whose `rotationKeys` lack the PDS rotation key or whose signing key is not
+this PDS's) are counted as `unpublishable` with a reason and are not retried by
+the job. To re-queue one after fixing the cause, `POST` its DID to
+`/xrpc/internal.pds.checkSpacesMigration` with the admin Basic credentials
+(user `admin`, password `PDS_ADMIN_PASSWORD`). If the counters drift (for
+example after accounts were deleted while rolled back to `@atproto/pds`
+0.5.66),
+`/xrpc/internal.pds.recountSpacesMigration` compares them with a fresh count
+and, with `{"fix": true}`, corrects them; recount before setting
+`PDS_SPACES_MIGRATION=complete`. Each migrated account's database grows by about
+96 KiB (measured on empty accounts), so size volumes and backups for it.
+Treat the publisher as a PLC writer when you rotate keys: see
+[plc-key-rotation.md](plc-key-rotation.md).
+
+### DNS resolution for user-supplied URLs
+
+| Variable                    | Description                                                                                                                                                                                                                                                                                   |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PDS_USE_SYSTEM_DNS_LOOKUP` | `@atproto/pds` 0.6.2+. By default the PDS resolves the hostnames of user-supplied URLs (such as OAuth client metadata) and of services named in DID documents with a DNS resolver that does not read `/etc/hosts` or apply search domains. Set `true` to use the system `dns.lookup` instead. |
+
 ### Trusted clients and consent skip
 
 | Variable                        | Description                                                                                                                                                                                                                                                                                  |
