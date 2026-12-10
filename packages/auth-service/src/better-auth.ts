@@ -25,6 +25,12 @@ import { getDidByEmail } from './lib/get-did-by-email.js'
 import { mapGoogleProfileToUser } from './lib/google-email-verified.js'
 import { ensurePdsUrl } from './lib/pds-url.js'
 import { hasVerifiedEmail } from './lib/verified-email.js'
+import {
+  mapOtpFailureReason,
+  safeClientHost,
+  trackServerEvent,
+  type AnalyticsRequestLike,
+} from './lib/analytics.js'
 
 // Declaration emit (TS2742) needs 'zod' resolvable from this package, because
 // better-auth 1.7's inferred return type mentions zod/v4/core. The direct
@@ -142,6 +148,66 @@ const OTP_VERIFY_PATHS = new Set([
 
 export function isOtpVerifyPath(path: string): boolean {
   return OTP_VERIFY_PATHS.has(path)
+}
+
+/**
+ * Emits non-blocking Plausible custom events for better-auth OTP verification
+ * and social sign-in initiation without leaking any PII.
+ */
+export function trackBetterAuthAfterHook(
+  path: string,
+  returned: unknown,
+  body: Record<string, unknown> | undefined,
+  authHostname: string,
+  eventUrl: URL | null,
+  request?: AnalyticsRequestLike,
+): void {
+  // Only track browser-initiated /api/auth/* requests. Programmatic
+  // auth.api.* calls (recovery, account-login, server-started social) have
+  // no request context and emit their own route-level events with req IP/UA.
+  if (!eventUrl || !request) return
+
+  if (isOtpVerifyPath(path)) {
+    if (returned instanceof APIError) {
+      if (returned.statusCode >= 400 && returned.statusCode < 500) {
+        trackServerEvent('OTP failed', {
+          eventUrl,
+          domain: authHostname,
+          path: `/api/auth${path}`,
+          props: { reason: mapOtpFailureReason(returned) },
+          req: request,
+        })
+      }
+      return
+    }
+    if (!(returned instanceof Error)) {
+      trackServerEvent('OTP verified', {
+        eventUrl,
+        domain: authHostname,
+        path: `/api/auth${path}`,
+        req: request,
+      })
+    }
+    return
+  }
+
+  if (
+    path === '/sign-in/social' &&
+    !(returned instanceof APIError) &&
+    !(returned instanceof Error)
+  ) {
+    const provider =
+      typeof body?.provider === 'string' && body.provider
+        ? body.provider
+        : 'unknown'
+    trackServerEvent('Social sign-in started', {
+      eventUrl,
+      domain: authHostname,
+      path: '/api/auth/sign-in/social',
+      props: { provider },
+      req: request,
+    })
+  }
 }
 
 const AUTH_FLOW_COOKIE = 'epds_auth_flow'
@@ -301,6 +367,7 @@ export function createBetterAuth(
   db: EpdsDb,
   otpLength: number,
   otpCharset: 'numeric' | 'alphanumeric' = 'numeric',
+  plausibleEventUrl: URL | null = null,
 ) {
   const dbLocation = process.env.DB_LOCATION ?? './data/epds.sqlite'
   const authHostname = process.env.AUTH_HOSTNAME ?? 'auth.localhost'
@@ -362,6 +429,14 @@ export function createBetterAuth(
             logger,
           )
         }
+        trackBetterAuthAfterHook(
+          ctx.path,
+          ctx.context.returned,
+          ctx.body as Record<string, unknown> | undefined,
+          authHostname,
+          plausibleEventUrl,
+          ctx.request,
+        )
         return Promise.resolve()
       }),
     },
@@ -427,6 +502,19 @@ export function createBetterAuth(
               { err, email },
               'Failed to resolve auth_flow for client branding',
             )
+          }
+
+          if (ctx?.request) {
+            trackServerEvent('OTP sent', {
+              eventUrl: plausibleEventUrl,
+              domain: authHostname,
+              path: '/api/auth/email-otp/send-verification-otp',
+              props: {
+                flow: 'oauth',
+                client: safeClientHost(clientId),
+              },
+              req: ctx.request,
+            })
           }
 
           emailSender

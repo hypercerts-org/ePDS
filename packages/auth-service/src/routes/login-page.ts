@@ -78,6 +78,7 @@ import {
   renderOptionalStyleTag,
   renderFaviconTag,
 } from '../lib/page-helpers.js'
+import { safeClientHost, recordAnalyticsEvent } from '../lib/analytics.js'
 import { renderError } from '../lib/render-error.js'
 import {
   EMAIL_TYPO_GUARD_CSS,
@@ -427,6 +428,9 @@ export function createLoginPageRouter(
         { requestUri, clientId, target },
         'HYPER-268 session reuse: device session detected, redirecting to pds-core',
       )
+      recordAnalyticsEvent(ctx, 'Session reused', req, {
+        client: safeClientHost(clientId),
+      })
       res.redirect(302, target)
       return
     }
@@ -578,6 +582,13 @@ export function createLoginPageRouter(
           { flowId, clientId, provider: startSocialProvider },
           'Starting social sign-in: redirecting to the provider',
         )
+        recordAnalyticsEvent(ctx, 'Auth started', req, {
+          initial_step: 'social',
+          client: safeClientHost(effectiveClientId),
+        })
+        recordAnalyticsEvent(ctx, 'Social sign-in started', req, {
+          provider: startSocialProvider,
+        })
         res.redirect(302, start.url)
         return
       }
@@ -654,6 +665,16 @@ export function createLoginPageRouter(
       },
       'Serving login page for auth_flow',
     )
+
+    recordAnalyticsEvent(ctx, 'pageview', req, {
+      client: safeClientHost(effectiveClientId),
+    })
+    if (!existingFlow) {
+      recordAnalyticsEvent(ctx, 'Auth started', req, {
+        initial_step: initialStep,
+        client: safeClientHost(effectiveClientId),
+      })
+    }
 
     // The page inlines the client's PAR state for the Atmosphere hand-off;
     // keep it out of browser and proxy caches.

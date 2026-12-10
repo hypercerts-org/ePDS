@@ -35,6 +35,11 @@ function providerName(provider: unknown): string | null {
     : null
 }
 
+/** Returns `provider` if it is a known social provider id, else undefined. */
+export function knownSocialProvider(provider: unknown): string | undefined {
+  return providerName(provider) ? (provider as string) : undefined
+}
+
 export type SocialSignInErrorCode =
   | 'cancelled'
   | 'email_unverified'

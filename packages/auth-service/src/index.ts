@@ -40,7 +40,14 @@ export function createAuthService(config: AuthServiceConfig): {
   app: express.Express
   ctx: AuthServiceContext
 } {
-  const ctx = new AuthServiceContext(config)
+  const normalizedConfig: AuthServiceConfig = {
+    ...config,
+    plausibleScriptUrl:
+      config.plausibleScriptUrl !== undefined
+        ? config.plausibleScriptUrl
+        : process.env.PLAUSIBLE_SCRIPT_URL,
+  }
+  const ctx = new AuthServiceContext(normalizedConfig)
   const app = express()
   app.set('trust proxy', 1)
 
@@ -49,8 +56,9 @@ export function createAuthService(config: AuthServiceConfig): {
   const betterAuthInstance = createBetterAuth(
     ctx.emailSender,
     ctx.db,
-    config.otpLength,
-    config.otpCharset,
+    normalizedConfig.otpLength,
+    normalizedConfig.otpCharset,
+    ctx.plausibleEventUrl,
   )
   app.all('/api/auth/*', forwardAsyncErrors(toNodeHandler(betterAuthInstance)))
 
@@ -204,6 +212,7 @@ async function main() {
     termsOfServiceUrl: process.env.PDS_TERMS_OF_SERVICE_URL || undefined,
     privacyPolicyUrl: process.env.PDS_PRIVACY_POLICY_URL || undefined,
     legalEntityName: process.env.PDS_LEGAL_ENTITY_NAME || undefined,
+    plausibleScriptUrl: process.env.PLAUSIBLE_SCRIPT_URL || undefined,
   }
 
   logger.info(

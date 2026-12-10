@@ -29,6 +29,7 @@ import {
 } from '../lib/page-helpers.js'
 import { renderError } from '../lib/render-error.js'
 import { AUTH_FLOW_COOKIE, AUTH_FLOW_TTL_MS } from '../lib/auth-flow.js'
+import { recordAnalyticsEvent } from '../lib/analytics.js'
 import { heartbeatEnabledFor } from './login-page.js'
 
 const logger = createLogger('auth:recovery')
@@ -89,6 +90,7 @@ export function createRecoveryRouter(
     const { customCss, customFaviconUrl, customFaviconUrlDark, backUri } =
       await getFlowBranding(req)
 
+    recordAnalyticsEvent(ctx, 'pageview', req)
     res.type('html').send(
       renderRecoveryForm({
         requestUri,
@@ -142,6 +144,7 @@ export function createRecoveryRouter(
     }
 
     // Look up backup email - ALWAYS show OTP form (anti-enumeration)
+    recordAnalyticsEvent(ctx, 'Recovery started', req)
     const did = ctx.db.getDidByBackupEmail(email)
 
     if (did) {
@@ -268,9 +271,19 @@ export function createRecoveryRouter(
         { email },
         'Recovery OTP verified, redirecting to /auth/complete',
       )
+      const isOkResponse =
+        !(response instanceof Response) && typeof response?.ok !== 'boolean'
+          ? true
+          : Boolean(response.ok)
+      if (isOkResponse) {
+        recordAnalyticsEvent(ctx, 'Recovery verified', req)
+      } else {
+        recordAnalyticsEvent(ctx, 'OTP failed', req, { flow: 'recovery' })
+      }
       res.redirect(303, '/auth/complete')
     } catch (err: unknown) {
       logger.warn({ err, email }, 'Recovery OTP verification failed')
+      recordAnalyticsEvent(ctx, 'OTP failed', req, { flow: 'recovery' })
       const errMsg =
         err instanceof Error &&
         (err.message.includes('invalid') || err.message.includes('expired'))

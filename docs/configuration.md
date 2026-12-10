@@ -299,6 +299,14 @@ may arrive out of order. Log analysis should deduplicate by `eventId`, order
 each `messageId` by `occurredAt`, and subtract `sent` from `delivered` to
 calculate delivery latency.
 
+### Analytics (optional)
+
+Set `PLAUSIBLE_SCRIPT_URL` to enable strictly server-side Plausible v3 analytics on the auth service. When unset or invalid, no outbound analytics requests are made. No client-side script is injected into auth pages and no proxy endpoints are added.
+
+| Variable               | Description                                                                                                                                                                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLAUSIBLE_SCRIPT_URL` | Optional Plausible v3 site-specific script URL (e.g. `https://analytics.example/js/pa-XXXX.js`). Only its origin is used to derive `/api/event` for non-blocking, bounded server-side pageviews and auth-stage custom events (no cookies/PII). |
+
 ### Database
 
 | Variable      | Description                                                    |

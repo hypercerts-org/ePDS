@@ -28,6 +28,7 @@ import type { AuthServiceContext } from '../context.js'
 import { cleanExit } from '../lib/clean-exit.js'
 import { pingParRequest } from '../lib/ping-par-request.js'
 import { requireInternalEnv } from '../lib/require-internal-env.js'
+import { recordAnalyticsEvent } from '../lib/analytics.js'
 
 const logger = createLogger('auth:heartbeat')
 
@@ -125,6 +126,9 @@ export function createHeartbeatRouter(ctx: AuthServiceContext): Router {
       { flowId, hasFlow: !!flow, clientId: flow?.clientId ?? null },
       'auth-abort: clean-exiting per browser request',
     )
+    if (flowId) {
+      recordAnalyticsEvent(ctx, 'Sign in timed out', req, { stage: 'abort' })
+    }
     await cleanExit({
       res,
       clientId: flow?.clientId ?? null,
