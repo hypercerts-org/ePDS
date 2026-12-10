@@ -1,8 +1,10 @@
+import * as dns from 'node:dns'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { APIError } from 'better-auth/api'
 import {
   MAX_IN_FLIGHT_EVENTS,
   extractClientIp,
+  lookupWithoutThreadPool,
   mapOtpFailureReason,
   parsePlausibleEventUrl,
   resetAnalyticsStateForTests,
@@ -11,6 +13,13 @@ import {
 } from '../lib/analytics.js'
 import { knownSocialProvider } from '../lib/social-sign-in-error.js'
 import { trackBetterAuthAfterHook } from '../better-auth.js'
+import type * as Undici from 'undici'
+
+// Route analytics' undici fetch through globalThis.fetch so tests can spy on it.
+vi.mock('undici', async (importOriginal) => ({
+  ...(await importOriginal<typeof Undici>()),
+  fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
+}))
 
 const SAMPLE_SCRIPT_URL = 'https://analytics.hypercerts.org/js/pa-test123.js'
 const SAMPLE_EVENT_URL = new URL('https://analytics.hypercerts.org/api/event')
@@ -263,7 +272,7 @@ describe('trackServerEvent circuit breaker', () => {
   }
 
   it('opens after 5 consecutive failures, then lets a single probe through after the cooldown', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.useFakeTimers({ toFake: ['performance'] })
     let fail = true
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
@@ -297,7 +306,7 @@ describe('trackServerEvent circuit breaker', () => {
   })
 
   it('allows only one probe at a time while half-open', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.useFakeTimers({ toFake: ['performance'] })
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockImplementation(() => Promise.reject(new Error('timeout')))
@@ -309,6 +318,16 @@ describe('trackServerEvent circuit breaker', () => {
     send()
     send()
     expect(fetchSpy).toHaveBeenCalledTimes(6)
+  })
+
+  it('does not leak an in-flight slot when fetch throws synchronously', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+      throw new Error('sync fetch failure')
+    })
+    send()
+    fetchSpy.mockImplementation(() => new Promise<Response>(() => undefined))
+    for (let i = 0; i < MAX_IN_FLIGHT_EVENTS; i++) send()
+    expect(fetchSpy).toHaveBeenCalledTimes(MAX_IN_FLIGHT_EVENTS + 1)
   })
 
   it('treats 4xx as reachable and 5xx as a failure', async () => {
@@ -323,6 +342,52 @@ describe('trackServerEvent circuit breaker', () => {
     for (let i = 0; i < 5; i++) await sendAndSettle(fetchSpy)
     send()
     expect(fetchSpy).toHaveBeenCalledTimes(15)
+  })
+})
+
+describe('lookupWithoutThreadPool', () => {
+  const lookup = (hostname: string, all: boolean) =>
+    new Promise<unknown[]>((resolve) => {
+      lookupWithoutThreadPool(hostname, { all }, (...args) => {
+        resolve(args)
+      })
+    })
+
+  it('answers IP literals and localhost without any DNS query', async () => {
+    const resolve4 = vi.spyOn(dns.Resolver.prototype, 'resolve4')
+    expect(await lookup('localhost', false)).toEqual([null, '127.0.0.1', 4])
+    expect(await lookup('::1', true)).toEqual([
+      null,
+      [{ address: '::1', family: 6 }],
+    ])
+    expect(resolve4).not.toHaveBeenCalled()
+  })
+
+  it('resolves hostnames with dns.Resolver (c-ares)', async () => {
+    const resolve4 = vi
+      .spyOn(dns.Resolver.prototype, 'resolve4')
+      .mockImplementation(((_host: string, cb: (...a: unknown[]) => void) => {
+        cb(null, ['203.0.113.7'])
+      }) as never)
+    expect(await lookup('analytics.example', false)).toEqual([
+      null,
+      '203.0.113.7',
+      4,
+    ])
+    expect(await lookup('analytics.example', true)).toEqual([
+      null,
+      [{ address: '203.0.113.7', family: 4 }],
+    ])
+
+    resolve4.mockImplementation(((
+      _host: string,
+      cb: (...a: unknown[]) => void,
+    ) => {
+      cb(new Error('ETIMEOUT'), [])
+    }) as never)
+    const [err] = await lookup('analytics.example', false)
+    expect(err).toBeInstanceOf(Error)
+    expect(resolve4).toHaveBeenCalledTimes(3)
   })
 })
 

@@ -11,15 +11,17 @@
  *   - Bounded concurrency (MAX_IN_FLIGHT_EVENTS) and short timeout (2s) so a
  *     Plausible outage or blackhole drops excess events immediately without
  *     accumulating memory or starving sockets.
- *   - Circuit breaker stops all calls for 60s after repeated failures, so a
- *     hanging DNS lookup for the analytics host cannot pile up on the shared
- *     libuv thread pool (see the comment above CIRCUIT_FAILURE_THRESHOLD).
+ *   - Own connection pool with event-loop DNS (dns.Resolver), so a hanging
+ *     DNS server cannot block libuv's thread pool that sign-in also uses.
+ *   - Circuit breaker stops all calls for 60s after repeated failures.
  *   - Drains/cancels Undici response bodies so keep-alive connections recycle.
  *   - Never forwards cookies, authorization headers, query strings, or PII.
  */
+import * as dns from 'node:dns'
 import * as net from 'node:net'
 import { createLogger } from '@certified-app/shared'
 import { APIError } from 'better-auth/api'
+import { Agent, fetch as undiciFetch } from 'undici'
 
 const logger = createLogger('auth:analytics')
 
@@ -81,28 +83,59 @@ export interface TrackServerEventOptions {
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost'])
 const EVENT_TIMEOUT_MS = 2_000
+
+/*
+ * Analytics gets its own connection pool whose DNS lookups use dns.Resolver
+ * (c-ares, on the event loop) instead of the default dns.lookup(), which runs
+ * on libuv's 4-thread pool and cannot be cancelled. A hanging DNS server for
+ * the analytics host therefore cannot tie up threads that sign-in needs, and
+ * the 1s resolver timeout fails the event fast.
+ */
+const resolver = new dns.Resolver({ timeout: 1_000, tries: 1 })
+/** net-compatible lookup that resolves A records with c-ares, not getaddrinfo. */
+export const lookupWithoutThreadPool: net.LookupFunction = (
+  hostname,
+  options,
+  callback,
+) => {
+  if (hostname === 'localhost') hostname = '127.0.0.1'
+  const literalFamily = net.isIP(hostname)
+  if (literalFamily) {
+    if (options.all) {
+      callback(null, [{ address: hostname, family: literalFamily }])
+    } else callback(null, hostname, literalFamily)
+    return
+  }
+  resolver.resolve4(hostname, (err, addresses) => {
+    if (err || !addresses[0]) {
+      callback(err ?? new Error(`No A record for ${hostname}`), '', 4)
+    } else if (options.all) {
+      callback(
+        null,
+        addresses.map((address) => ({ address, family: 4 })),
+      )
+    } else {
+      callback(null, addresses[0], 4)
+    }
+  })
+}
+
+const analyticsAgent = new Agent({
+  connect: { lookup: lookupWithoutThreadPool },
+})
+
 export const MAX_IN_FLIGHT_EVENTS = 32
 
 let inFlightEvents = 0
 
 /*
- * Circuit breaker: stop calling Plausible for a while once it keeps failing.
- *
- * The in-flight cap and the 2s timeout bound sockets and memory, but they do
- * not bound DNS. Node's fetch resolves hostnames with dns.lookup(), which runs
- * on libuv's small shared thread pool (4 threads by default) and cannot be
- * cancelled. If the analytics hostname's DNS hangs, each event's lookup keeps
- * a pool thread busy long after AbortSignal.timeout has released the event's
- * in-flight slot, so new events keep queueing more lookups. Sign-in work that
- * needs the same pool (DNS for the social-provider token exchange and other
- * outbound fetches, async crypto, fs) would then wait behind analytics.
+ * Circuit breaker: during a Plausible outage, stop sending instead of opening
+ * a new connection (and waiting up to 2s) for every sign-in event.
  *
  * After CIRCUIT_FAILURE_THRESHOLD consecutive failures (network error,
  * timeout, or 5xx) we send nothing for CIRCUIT_COOLDOWN_MS. When the cooldown
  * ends, exactly one probe event is let through: success closes the circuit,
- * failure starts another cooldown. During an outage this limits Plausible
- * traffic to about one request per minute, and the dropped events are only
- * analytics.
+ * failure starts another cooldown. Dropped events are only analytics.
  */
 const CIRCUIT_FAILURE_THRESHOLD = 5
 const CIRCUIT_COOLDOWN_MS = 60_000
@@ -116,7 +149,7 @@ type CircuitPermit = 'closed' | 'probe'
 /** Returns how this event may be sent, or null when it must be dropped. */
 function acquireCircuit(): CircuitPermit | null {
   if (consecutiveFailures < CIRCUIT_FAILURE_THRESHOLD) return 'closed'
-  if (probeInFlight || Date.now() < circuitOpenUntil) return null
+  if (probeInFlight || performance.now() < circuitOpenUntil) return null
   probeInFlight = true
   return 'probe'
 }
@@ -132,7 +165,7 @@ function settleCircuit(success: boolean, permit: CircuitPermit): void {
   }
   consecutiveFailures++
   if (consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
-    circuitOpenUntil = Date.now() + CIRCUIT_COOLDOWN_MS
+    circuitOpenUntil = performance.now() + CIRCUIT_COOLDOWN_MS
     if (consecutiveFailures === CIRCUIT_FAILURE_THRESHOLD) {
       logger.warn(
         { cooldownMs: CIRCUIT_COOLDOWN_MS },
@@ -329,13 +362,14 @@ export function trackServerEvent(
 
     let pending: Promise<Response>
     try {
-      pending = fetch(eventUrl, {
+      pending = undiciFetch(eventUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify(payload),
         redirect: 'error',
         signal: AbortSignal.timeout(EVENT_TIMEOUT_MS),
-      })
+        dispatcher: analyticsAgent,
+      }) as unknown as Promise<Response>
     } catch (err) {
       settleCircuit(false, permit)
       throw err
