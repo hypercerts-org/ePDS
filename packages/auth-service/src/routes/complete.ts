@@ -44,11 +44,12 @@ import { requireInternalEnv } from '../lib/require-internal-env.js'
 import { resolveRecoveryEmail } from '../lib/resolve-recovery-email.js'
 import {
   SOCIAL_PROVIDER_PARAM,
+  knownSocialProvider,
   loginPageUrlWithError,
   socialSignInErrorCode,
 } from '../lib/social-sign-in-error.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
-import { safeClientHost, trackServerEvent } from '../lib/analytics.js'
+import { safeClientHost, trackAuthEvent } from '../lib/analytics.js'
 
 const logger = createLogger('auth:complete')
 
@@ -228,15 +229,9 @@ export function createCompleteRouter(
       { email, flowId },
       'New user (random mode): skipping handle picker, redirecting to epds-callback',
     )
-    const clientHost = safeClientHost(flow.clientId)
-    trackServerEvent('Sign up started', {
-      domain: ctx.config.hostname,
-      path: '/auth/complete',
-      props: {
-        handle_mode: 'random',
-        ...(clientHost ? { client: clientHost } : {}),
-      },
-      req,
+    trackAuthEvent(ctx, 'Sign up started', req, {
+      handle_mode: 'random',
+      client: safeClientHost(flow.clientId),
     })
     res.redirect(303, url)
   }
@@ -246,12 +241,6 @@ export function createCompleteRouter(
     const flowId = asRequestString(req.cookies[AUTH_FLOW_COOKIE])
     if (!flowId) {
       logger.warn('No epds_auth_flow cookie found on /auth/complete')
-      trackServerEvent('Sign in timed out', {
-        domain: ctx.config.hostname,
-        path: '/auth/complete',
-        props: { stage: 'complete' },
-        req,
-      })
       // No clientId in scope (no cookie → no flow → no client), so the
       // helper falls through to the styled Start Over page with no
       // button. The user has no recoverable context here; this is the
@@ -265,12 +254,7 @@ export function createCompleteRouter(
     if (!flow) {
       logger.warn({ flowId }, 'auth_flow not found or expired')
       res.clearCookie(AUTH_FLOW_COOKIE)
-      trackServerEvent('Sign in timed out', {
-        domain: ctx.config.hostname,
-        path: '/auth/complete',
-        props: { stage: 'complete' },
-        req,
-      })
+      trackAuthEvent(ctx, 'Sign in timed out', req, { stage: 'complete' })
       await exitWithSignInTimeout(res)
       return
     }
@@ -281,19 +265,14 @@ export function createCompleteRouter(
     // this browser by an earlier sign-in must not be used instead.
     if (req.query.error !== undefined) {
       const code = socialSignInErrorCode(req.query.error)
-      const provider = asRequestString(req.query[SOCIAL_PROVIDER_PARAM])
+      const provider = knownSocialProvider(req.query[SOCIAL_PROVIDER_PARAM])
       logger.info(
         { flowId, error: req.query.error, code },
         'Social sign-in did not complete: returning to the login page',
       )
-      trackServerEvent('Social sign-in failed', {
-        domain: ctx.config.hostname,
-        path: '/auth/complete',
-        props: {
-          reason: code,
-          ...(provider ? { provider } : {}),
-        },
-        req,
+      trackAuthEvent(ctx, 'Social sign-in failed', req, {
+        reason: code,
+        provider,
       })
       res.redirect(
         303,
@@ -349,11 +328,8 @@ export function createCompleteRouter(
         { email: sessionEmail, flowId },
         'Refusing /auth/complete: session email is not verified',
       )
-      trackServerEvent('Social sign-in failed', {
-        domain: ctx.config.hostname,
-        path: '/auth/complete',
-        props: { reason: 'email_unverified' },
-        req,
+      trackAuthEvent(ctx, 'Social sign-in failed', req, {
+        reason: 'email_unverified',
       })
       res.redirect(303, loginPageUrlWithError(flow, 'email_unverified'))
       return
@@ -401,15 +377,9 @@ export function createCompleteRouter(
         { email, flowId, handleMode: flow.handleMode },
         'New user: redirecting to choose-handle',
       )
-      const clientHost = safeClientHost(flow.clientId)
-      trackServerEvent('Sign up started', {
-        domain: ctx.config.hostname,
-        path: '/auth/complete',
-        props: {
-          handle_mode: flow.handleMode ?? 'default',
-          ...(clientHost ? { client: clientHost } : {}),
-        },
-        req,
+      trackAuthEvent(ctx, 'Sign up started', req, {
+        handle_mode: flow.handleMode ?? 'default',
+        client: safeClientHost(flow.clientId),
       })
       res.redirect(303, '/auth/choose-handle')
       return
@@ -444,15 +414,9 @@ export function createCompleteRouter(
       { email, flowId, isNewAccount },
       'Bridge: redirecting to epds-callback',
     )
-    const clientHost = safeClientHost(flow.clientId)
-    trackServerEvent('Sign in completed', {
-      domain: ctx.config.hostname,
-      path: '/auth/complete',
-      props: {
-        recovery: viaRecovery,
-        ...(clientHost ? { client: clientHost } : {}),
-      },
-      req,
+    trackAuthEvent(ctx, 'Sign in completed', req, {
+      recovery: viaRecovery,
+      client: safeClientHost(flow.clientId),
     })
     res.redirect(303, redirectUrl)
   })

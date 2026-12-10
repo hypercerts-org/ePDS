@@ -1,41 +1,27 @@
 /**
- * Privacy-friendly Plausible Analytics helpers for auth-service.
+ * Privacy-friendly, strictly server-side Plausible Analytics for auth-service.
  *
- * All tracking is opt-in via `PLAUSIBLE_SCRIPT_URL` (the site-specific
- * Plausible v3 script URL, e.g. `https://analytics.hypercerts.org/js/pa-XXXX.js`).
- * When unset or invalid, head tags render empty, proxy routes are not mounted,
- * and server-side events are silent no-ops.
+ * Opt-in via `PLAUSIBLE_SCRIPT_URL` (the site-specific Plausible v3 script URL,
+ * e.g. `https://analytics.hypercerts.org/js/pa-XXXX.js`). Only its origin is
+ * used to derive `/api/event`; no client-side script is injected into auth
+ * HTML pages and no proxy routes are exposed.
  *
- * Privacy guarantees:
- *   - Never forwards cookies, authorization headers, or query strings (which
- *     carry `request_uri`, `token`, `login_hint`, etc.).
- *   - Never includes PII (emails, DIDs, handles, tokens) in event props.
- *   - Fire-and-forget with a short timeout so analytics can never block or
- *     break authentication flows.
+ * Guarantees for the authentication critical path:
+ *   - Never blocks, awaits, or throws synchronously into auth routes or hooks.
+ *   - Bounded concurrency (MAX_IN_FLIGHT_EVENTS) and short timeout (2s) so a
+ *     Plausible outage or blackhole drops excess events immediately without
+ *     accumulating memory or starving sockets.
+ *   - Drains/cancels Undici response bodies so keep-alive connections recycle.
+ *   - Never forwards cookies, authorization headers, query strings, or PII.
  */
+import * as net from 'node:net'
 import { createLogger } from '@certified-app/shared'
 import { APIError } from 'better-auth/api'
 
 const logger = createLogger('auth:analytics')
 
-export const ANALYTICS_SCRIPT_PATH = '/m/s.js'
-export const ANALYTICS_EVENT_PATH = '/m/e'
-
-/**
- * Plausible v3 bootstrap: registers `window.plausible` and points event
- * delivery at our first-party proxy so requests never leave this origin.
- */
-export const ANALYTICS_INIT_SCRIPT =
-  `window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},` +
-  `plausible.init=plausible.init||function(i){plausible.o=i||{}};` +
-  `plausible.init({endpoint:"${ANALYTICS_EVENT_PATH}"});`
-
-export interface PlausibleConfig {
-  scriptUrl: URL
-  eventUrl: URL
-}
-
 export type AnalyticsEvent =
+  | 'pageview'
   | 'Auth started'
   | 'Session reused'
   | 'OTP sent'
@@ -59,7 +45,10 @@ export type AnalyticsEvent =
   | 'Sign out'
   | 'Account deleted'
 
-export type AnalyticsProps = Record<string, string | number | boolean>
+export type AnalyticsProps = Record<
+  string,
+  string | number | boolean | undefined
+>
 
 /**
  * Minimal request shape accepted by {@link trackServerEvent} so callers can
@@ -67,6 +56,7 @@ export type AnalyticsProps = Record<string, string | number | boolean>
  */
 export interface AnalyticsRequestLike {
   ip?: string
+  path?: string
   headers?:
     | Record<string, string | string[] | undefined>
     | { get: (name: string) => string | null }
@@ -74,28 +64,31 @@ export interface AnalyticsRequestLike {
 }
 
 export interface TrackServerEventOptions {
+  /** Pre-parsed Plausible `/api/event` URL. When null/undefined, event is a no-op. */
+  eventUrl: URL | null | undefined
   /** Site domain configured in Plausible (defaults to `AUTH_HOSTNAME`). */
   domain?: string
-  /** Path reported to Plausible (query string is always stripped; defaults to `/`). */
+  /** Path reported to Plausible (query string is always stripped; defaults to `req.path` or `/`). */
   path?: string
-  /** Safe categorical properties only (never PII). */
+  /** Safe categorical properties only (never PII; `undefined` values are omitted). */
   props?: AnalyticsProps
   /** Incoming request used solely for `user-agent` and client IP forwarding. */
   req?: AnalyticsRequestLike
-  /** Override `PLAUSIBLE_SCRIPT_URL` (primarily for tests). */
-  scriptUrl?: string
 }
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost'])
-const EVENT_TIMEOUT_MS = 5_000
+const EVENT_TIMEOUT_MS = 2_000
+export const MAX_IN_FLIGHT_EVENTS = 32
+
+let inFlightEvents = 0
 
 /**
  * Parses `PLAUSIBLE_SCRIPT_URL` and derives the matching `/api/event` endpoint
  * on the same origin. Returns `null` when unset or invalid.
  */
-export function parsePlausibleConfig(
+export function parsePlausibleEventUrl(
   raw: string | undefined = process.env.PLAUSIBLE_SCRIPT_URL,
-): PlausibleConfig | null {
+): URL | null {
   const trimmed = raw?.trim()
   if (!trimmed) return null
   try {
@@ -104,27 +97,10 @@ export function parsePlausibleConfig(
       scriptUrl.protocol === 'https:' ||
       (scriptUrl.protocol === 'http:' && LOOPBACK_HOSTS.has(scriptUrl.hostname))
     if (!allowedProtocol || !scriptUrl.pathname.endsWith('.js')) return null
-    return {
-      scriptUrl,
-      eventUrl: new URL('/api/event', scriptUrl.origin),
-    }
+    return new URL('/api/event', scriptUrl.origin)
   } catch {
     return null
   }
-}
-
-/**
- * Renders the first-party Plausible `<script>` tags for HTML `<head>`, or an
- * empty string when `PLAUSIBLE_SCRIPT_URL` is unset or invalid.
- */
-export function renderAnalyticsHeadTags(
-  rawScriptUrl: string | undefined = process.env.PLAUSIBLE_SCRIPT_URL,
-): string {
-  if (!parsePlausibleConfig(rawScriptUrl)) return ''
-  return (
-    `\n  <script async src="${ANALYTICS_SCRIPT_PATH}"></script>` +
-    `\n  <script>${ANALYTICS_INIT_SCRIPT}</script>`
-  )
 }
 
 /**
@@ -158,22 +134,36 @@ function readHeader(
   return undefined
 }
 
+function validIp(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  return net.isIP(trimmed) !== 0 ? trimmed : undefined
+}
+
 /**
- * Extracts the client IP from an Express/Node/Fetch request for Plausible's
- * daily-salt visitor counting (Plausible hashes and never stores raw IPs).
+ * Extracts the client IP for Plausible's daily-salt visitor counting
+ * (Plausible hashes and never stores raw IPs).
+ *
+ * Prefers Express's `req.ip` (which respects `app.set('trust proxy', 1)`),
+ * falling back to the rightmost hop of `x-forwarded-for` only when `req.ip`
+ * is absent (e.g. better-auth's Fetch `Request`), then `socket.remoteAddress`.
  */
 export function extractClientIp(
   req?: AnalyticsRequestLike,
 ): string | undefined {
   if (!req) return undefined
+  const fromExpress = validIp(req.ip)
+  if (fromExpress) return fromExpress
+
   const forwarded = readHeader(req.headers, 'x-forwarded-for')
   if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim()
-    if (first) return first
+    const hops = forwarded.split(',')
+    const rightmost = validIp(hops[hops.length - 1])
+    if (rightmost) return rightmost
   }
-  if (typeof req.ip === 'string' && req.ip.trim()) return req.ip.trim()
-  const remote = req.socket?.remoteAddress?.trim()
-  return remote || undefined
+
+  return validIp(req.socket?.remoteAddress)
 }
 
 function sanitizePath(rawPath: string | undefined): string {
@@ -181,6 +171,21 @@ function sanitizePath(rawPath: string | undefined): string {
   const withoutQuery = rawPath.split('?')[0]?.split('#')[0] ?? '/'
   if (!withoutQuery) return '/'
   return withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`
+}
+
+function cleanProps(
+  props: AnalyticsProps | undefined,
+): Record<string, string | number | boolean> | undefined {
+  if (!props) return undefined
+  const cleaned: Record<string, string | number | boolean> = {}
+  let hasKeys = false
+  for (const [key, value] of Object.entries(props)) {
+    if (value !== undefined) {
+      cleaned[key] = value
+      hasKeys = true
+    }
+  }
+  return hasKeys ? cleaned : undefined
 }
 
 /**
@@ -199,62 +204,97 @@ export function mapOtpFailureReason(
 }
 
 /**
- * Records a custom Plausible event server-side without blocking the caller.
- * No-ops when `PLAUSIBLE_SCRIPT_URL` is unset or invalid.
+ * Records a Plausible event server-side without blocking or throwing into
+ * the caller. No-ops when `eventUrl` is null or when in-flight requests hit
+ * {@link MAX_IN_FLIGHT_EVENTS}.
  */
 export function trackServerEvent(
   name: AnalyticsEvent,
-  options: TrackServerEventOptions = {},
+  options: TrackServerEventOptions,
 ): void {
-  const config = parsePlausibleConfig(options.scriptUrl)
-  if (!config) return
+  try {
+    const eventUrl = options.eventUrl
+    if (!eventUrl) return
 
-  const domain = (
-    options.domain ||
-    process.env.AUTH_HOSTNAME ||
-    'auth.localhost'
-  ).trim()
-  const pathname = sanitizePath(options.path)
-  const url = `https://${domain}${pathname}`
+    if (inFlightEvents >= MAX_IN_FLIGHT_EVENTS) {
+      logger.debug(
+        { event: name, inFlightEvents },
+        'Dropping Plausible event: in-flight cap reached',
+      )
+      return
+    }
 
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
+    const domain = (
+      options.domain ||
+      process.env.AUTH_HOSTNAME ||
+      'auth.localhost'
+    ).trim()
+    const pathname = sanitizePath(options.path ?? options.req?.path)
+    const url = `https://${domain}${pathname}`
+
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+    }
+    const userAgent = readHeader(options.req?.headers, 'user-agent')
+    if (userAgent) headers['user-agent'] = userAgent
+    const ip = extractClientIp(options.req)
+    if (ip) headers['x-forwarded-for'] = ip
+
+    const payload: {
+      name: AnalyticsEvent
+      url: string
+      domain: string
+      props?: Record<string, string | number | boolean>
+    } = {
+      name,
+      url,
+      domain,
+    }
+    const props = cleanProps(options.props)
+    if (props) payload.props = props
+
+    inFlightEvents++
+    void fetch(eventUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      redirect: 'error',
+      signal: AbortSignal.timeout(EVENT_TIMEOUT_MS),
+    })
+      .then((res) => {
+        if (!res.ok) {
+          logger.debug(
+            { status: res.status, event: name },
+            'Plausible server event rejected',
+          )
+        }
+        return res.body?.cancel().catch(() => undefined)
+      })
+      .catch((err: unknown) => {
+        logger.debug({ err, event: name }, 'Plausible server event failed')
+      })
+      .finally(() => {
+        inFlightEvents = Math.max(0, inFlightEvents - 1)
+      })
+  } catch (err) {
+    logger.debug({ err, event: name }, 'Plausible server event failed')
   }
-  const userAgent = readHeader(options.req?.headers, 'user-agent')
-  if (userAgent) headers['user-agent'] = userAgent
-  const ip = extractClientIp(options.req)
-  if (ip) headers['x-forwarded-for'] = ip
+}
 
-  const payload: {
-    name: AnalyticsEvent
-    url: string
-    domain: string
-    props?: AnalyticsProps
-  } = {
-    name,
-    url,
-    domain,
-  }
-  if (options.props && Object.keys(options.props).length > 0) {
-    payload.props = options.props
-  }
-
-  void fetch(config.eventUrl, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-    redirect: 'error',
-    signal: AbortSignal.timeout(EVENT_TIMEOUT_MS),
+/**
+ * Convenience wrapper for route handlers holding an `AuthServiceContext` (or a
+ * partial test mock). Reads the pre-parsed `plausibleEventUrl` and `hostname`.
+ */
+export function trackAuthEvent(
+  ctx: { plausibleEventUrl?: URL | null; config?: { hostname?: string } },
+  name: AnalyticsEvent,
+  req?: AnalyticsRequestLike,
+  props?: AnalyticsProps,
+): void {
+  trackServerEvent(name, {
+    eventUrl: ctx.plausibleEventUrl,
+    domain: ctx.config?.hostname,
+    props,
+    req,
   })
-    .then((res) => {
-      if (!res.ok) {
-        logger.debug(
-          { status: res.status, event: name },
-          'Plausible server event rejected',
-        )
-      }
-    })
-    .catch((err: unknown) => {
-      logger.debug({ err, event: name }, 'Plausible server event failed')
-    })
 }

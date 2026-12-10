@@ -29,7 +29,7 @@ import {
 } from '../lib/page-helpers.js'
 import { renderError } from '../lib/render-error.js'
 import { AUTH_FLOW_COOKIE, AUTH_FLOW_TTL_MS } from '../lib/auth-flow.js'
-import { renderAnalyticsHeadTags, trackServerEvent } from '../lib/analytics.js'
+import { trackAuthEvent } from '../lib/analytics.js'
 import { heartbeatEnabledFor } from './login-page.js'
 
 const logger = createLogger('auth:recovery')
@@ -90,6 +90,7 @@ export function createRecoveryRouter(
     const { customCss, customFaviconUrl, customFaviconUrlDark, backUri } =
       await getFlowBranding(req)
 
+    trackAuthEvent(ctx, 'pageview', req)
     res.type('html').send(
       renderRecoveryForm({
         requestUri,
@@ -143,11 +144,7 @@ export function createRecoveryRouter(
     }
 
     // Look up backup email - ALWAYS show OTP form (anti-enumeration)
-    trackServerEvent('Recovery started', {
-      domain: ctx.config.hostname,
-      path: '/auth/recover',
-      req,
-    })
+    trackAuthEvent(ctx, 'Recovery started', req)
     const did = ctx.db.getDidByBackupEmail(email)
 
     if (did) {
@@ -274,14 +271,19 @@ export function createRecoveryRouter(
         { email },
         'Recovery OTP verified, redirecting to /auth/complete',
       )
-      trackServerEvent('Recovery verified', {
-        domain: ctx.config.hostname,
-        path: '/auth/recover/verify',
-        req,
-      })
+      const isOkResponse =
+        !(response instanceof Response) && typeof response?.ok !== 'boolean'
+          ? true
+          : Boolean(response.ok)
+      if (isOkResponse) {
+        trackAuthEvent(ctx, 'Recovery verified', req)
+      } else {
+        trackAuthEvent(ctx, 'OTP failed', req, { flow: 'recovery' })
+      }
       res.redirect(303, '/auth/complete')
     } catch (err: unknown) {
       logger.warn({ err, email }, 'Recovery OTP verification failed')
+      trackAuthEvent(ctx, 'OTP failed', req, { flow: 'recovery' })
       const errMsg =
         err instanceof Error &&
         (err.message.includes('invalid') || err.message.includes('expired'))
@@ -345,7 +347,7 @@ export function renderRecoveryForm(opts: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}${renderAnalyticsHeadTags()}
+  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}
   <title>Account Recovery</title>
   <style>${CSS}</style>${renderOptionalStyleTag(opts.customCss)}
 </head>
@@ -441,7 +443,7 @@ export function renderRecoveryOtpForm(opts: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}${renderAnalyticsHeadTags()}
+  ${renderFaviconTag(opts.customFaviconUrl, opts.customFaviconUrlDark)}
   <title>Enter recovery code</title>
   <style>${CSS}</style>${renderOptionalStyleTag(opts.customCss)}
 </head>

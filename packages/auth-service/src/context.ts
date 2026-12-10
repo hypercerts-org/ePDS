@@ -1,5 +1,6 @@
 import { createLogger, EpdsDb } from '@certified-app/shared'
 import { EmailSender } from './email/sender.js'
+import { parsePlausibleEventUrl } from './lib/analytics.js'
 
 export interface AuthServiceConfig {
   hostname: string
@@ -46,9 +47,9 @@ export interface AuthServiceConfig {
   legalEntityName?: string
   /**
    * Optional Plausible v3 script URL (e.g.
-   * `https://analytics.hypercerts.org/js/pa-XXXX.js`). When unset or invalid,
-   * the first-party analytics proxy, page script tags, and server-side event
-   * tracking stay disabled.
+   * `https://analytics.hypercerts.org/js/pa-XXXX.js`). Only its origin is used
+   * to derive `/api/event` for non-blocking server-side analytics; when unset
+   * or invalid, analytics stay completely disabled.
    */
   plausibleScriptUrl?: string
 }
@@ -59,10 +60,12 @@ export class AuthServiceContext {
   public readonly db: EpdsDb
   public readonly emailSender: EmailSender
   public readonly config: AuthServiceConfig
+  public readonly plausibleEventUrl: URL | null
   private readonly cleanupInterval: ReturnType<typeof setInterval>
 
   constructor(config: AuthServiceConfig) {
     this.config = config
+    this.plausibleEventUrl = parsePlausibleEventUrl(config.plausibleScriptUrl)
     this.db = new EpdsDb(config.dbLocation)
     this.emailSender = new EmailSender(config.email, config.trustedClients)
 

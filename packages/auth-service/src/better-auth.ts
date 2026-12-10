@@ -159,12 +159,19 @@ export function trackBetterAuthAfterHook(
   returned: unknown,
   body: Record<string, unknown> | undefined,
   authHostname: string,
+  eventUrl: URL | null,
   request?: AnalyticsRequestLike,
 ): void {
+  // Only track browser-initiated /api/auth/* requests. Programmatic
+  // auth.api.* calls (recovery, account-login, server-started social) have
+  // no request context and emit their own route-level events with req IP/UA.
+  if (!eventUrl || !request) return
+
   if (isOtpVerifyPath(path)) {
     if (returned instanceof APIError) {
       if (returned.statusCode >= 400 && returned.statusCode < 500) {
         trackServerEvent('OTP failed', {
+          eventUrl,
           domain: authHostname,
           path: `/api/auth${path}`,
           props: { reason: mapOtpFailureReason(returned) },
@@ -175,6 +182,7 @@ export function trackBetterAuthAfterHook(
     }
     if (!(returned instanceof Error)) {
       trackServerEvent('OTP verified', {
+        eventUrl,
         domain: authHostname,
         path: `/api/auth${path}`,
         req: request,
@@ -193,6 +201,7 @@ export function trackBetterAuthAfterHook(
         ? body.provider
         : 'unknown'
     trackServerEvent('Social sign-in started', {
+      eventUrl,
       domain: authHostname,
       path: '/api/auth/sign-in/social',
       props: { provider },
@@ -358,6 +367,7 @@ export function createBetterAuth(
   db: EpdsDb,
   otpLength: number,
   otpCharset: 'numeric' | 'alphanumeric' = 'numeric',
+  plausibleEventUrl: URL | null = null,
 ) {
   const dbLocation = process.env.DB_LOCATION ?? './data/epds.sqlite'
   const authHostname = process.env.AUTH_HOSTNAME ?? 'auth.localhost'
@@ -424,6 +434,7 @@ export function createBetterAuth(
           ctx.context.returned,
           ctx.body as Record<string, unknown> | undefined,
           authHostname,
+          plausibleEventUrl,
           ctx.request,
         )
         return Promise.resolve()
@@ -493,16 +504,18 @@ export function createBetterAuth(
             )
           }
 
-          const clientHost = safeClientHost(clientId)
-          trackServerEvent('OTP sent', {
-            domain: authHostname,
-            path: '/api/auth/email-otp/send-verification-otp',
-            props: {
-              user_type: isNewUser ? 'new' : 'returning',
-              ...(clientHost ? { client: clientHost } : {}),
-            },
-            req: ctx?.request,
-          })
+          if (ctx?.request) {
+            trackServerEvent('OTP sent', {
+              eventUrl: plausibleEventUrl,
+              domain: authHostname,
+              path: '/api/auth/email-otp/send-verification-otp',
+              props: {
+                flow: 'oauth',
+                client: safeClientHost(clientId),
+              },
+              req: ctx.request,
+            })
+          }
 
           emailSender
             .sendOtpCode({
