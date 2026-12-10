@@ -140,8 +140,9 @@ describe('Backup Email Operations', () => {
 
   it('removes a backup email', () => {
     db.addBackupEmail('did:plc:123', 'remove@test.com', 'h3')
-    db.removeBackupEmail('did:plc:123', 'remove@test.com')
+    expect(db.removeBackupEmail('did:plc:123', 'remove@test.com')).toBe(true)
     expect(db.getBackupEmails('did:plc:123')).toHaveLength(0)
+    expect(db.removeBackupEmail('did:plc:123', 'remove@test.com')).toBe(false)
   })
 })
 

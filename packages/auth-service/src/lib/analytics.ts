@@ -11,6 +11,9 @@
  *   - Bounded concurrency (MAX_IN_FLIGHT_EVENTS) and short timeout (2s) so a
  *     Plausible outage or blackhole drops excess events immediately without
  *     accumulating memory or starving sockets.
+ *   - Circuit breaker stops all calls for 60s after repeated failures, so a
+ *     hanging DNS lookup for the analytics host cannot pile up on the shared
+ *     libuv thread pool (see the comment above CIRCUIT_FAILURE_THRESHOLD).
  *   - Drains/cancels Undici response bodies so keep-alive connections recycle.
  *   - Never forwards cookies, authorization headers, query strings, or PII.
  */
@@ -81,6 +84,71 @@ const EVENT_TIMEOUT_MS = 2_000
 export const MAX_IN_FLIGHT_EVENTS = 32
 
 let inFlightEvents = 0
+
+/*
+ * Circuit breaker: stop calling Plausible for a while once it keeps failing.
+ *
+ * The in-flight cap and the 2s timeout bound sockets and memory, but they do
+ * not bound DNS. Node's fetch resolves hostnames with dns.lookup(), which runs
+ * on libuv's small shared thread pool (4 threads by default) and cannot be
+ * cancelled. If the analytics hostname's DNS hangs, each event's lookup keeps
+ * a pool thread busy long after AbortSignal.timeout has released the event's
+ * in-flight slot, so new events keep queueing more lookups. Sign-in work that
+ * needs the same pool (DNS for the social-provider token exchange and other
+ * outbound fetches, async crypto, fs) would then wait behind analytics.
+ *
+ * After CIRCUIT_FAILURE_THRESHOLD consecutive failures (network error,
+ * timeout, or 5xx) we send nothing for CIRCUIT_COOLDOWN_MS. When the cooldown
+ * ends, exactly one probe event is let through: success closes the circuit,
+ * failure starts another cooldown. During an outage this limits Plausible
+ * traffic to about one request per minute, and the dropped events are only
+ * analytics.
+ */
+const CIRCUIT_FAILURE_THRESHOLD = 5
+const CIRCUIT_COOLDOWN_MS = 60_000
+
+let consecutiveFailures = 0
+let circuitOpenUntil = 0
+let probeInFlight = false
+
+type CircuitPermit = 'closed' | 'probe'
+
+/** Returns how this event may be sent, or null when it must be dropped. */
+function acquireCircuit(): CircuitPermit | null {
+  if (consecutiveFailures < CIRCUIT_FAILURE_THRESHOLD) return 'closed'
+  if (probeInFlight || Date.now() < circuitOpenUntil) return null
+  probeInFlight = true
+  return 'probe'
+}
+
+function settleCircuit(success: boolean, permit: CircuitPermit): void {
+  if (permit === 'probe') probeInFlight = false
+  if (success) {
+    if (consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+      logger.info('Plausible reachable again: analytics circuit closed')
+    }
+    consecutiveFailures = 0
+    return
+  }
+  consecutiveFailures++
+  if (consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+    circuitOpenUntil = Date.now() + CIRCUIT_COOLDOWN_MS
+    if (consecutiveFailures === CIRCUIT_FAILURE_THRESHOLD) {
+      logger.warn(
+        { cooldownMs: CIRCUIT_COOLDOWN_MS },
+        'Plausible keeps failing: analytics circuit open, dropping events',
+      )
+    }
+  }
+}
+
+/** Test-only: reset in-flight and circuit state between test cases. */
+export function resetAnalyticsStateForTests(): void {
+  inFlightEvents = 0
+  consecutiveFailures = 0
+  circuitOpenUntil = 0
+  probeInFlight = false
+}
 
 /**
  * Parses `PLAUSIBLE_SCRIPT_URL` and derives the matching `/api/event` endpoint
@@ -205,8 +273,8 @@ export function mapOtpFailureReason(
 
 /**
  * Records a Plausible event server-side without blocking or throwing into
- * the caller. No-ops when `eventUrl` is null or when in-flight requests hit
- * {@link MAX_IN_FLIGHT_EVENTS}.
+ * the caller. No-ops when `eventUrl` is null, when in-flight requests hit
+ * {@link MAX_IN_FLIGHT_EVENTS}, or while the circuit breaker is open.
  */
 export function trackServerEvent(
   name: AnalyticsEvent,
@@ -253,26 +321,49 @@ export function trackServerEvent(
     const props = cleanProps(options.props)
     if (props) payload.props = props
 
+    const permit = acquireCircuit()
+    if (!permit) {
+      logger.debug({ event: name }, 'Dropping Plausible event: circuit open')
+      return
+    }
+
+    let pending: Promise<Response>
+    try {
+      pending = fetch(eventUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: AbortSignal.timeout(EVENT_TIMEOUT_MS),
+      })
+    } catch (err) {
+      settleCircuit(false, permit)
+      throw err
+    }
+
+    // Count only once fetch has returned a promise, so a synchronous throw
+    // above cannot leak an in-flight slot.
     inFlightEvents++
-    void fetch(eventUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-      redirect: 'error',
-      signal: AbortSignal.timeout(EVENT_TIMEOUT_MS),
-    })
-      .then((res) => {
-        if (!res.ok) {
-          logger.debug(
-            { status: res.status, event: name },
-            'Plausible server event rejected',
-          )
-        }
-        return res.body?.cancel().catch(() => undefined)
-      })
-      .catch((err: unknown) => {
-        logger.debug({ err, event: name }, 'Plausible server event failed')
-      })
+    void pending
+      .then(
+        (res) => {
+          // Any HTTP answer below 500 proves Plausible is reachable; a 4xx
+          // is our payload's problem, not an outage.
+          settleCircuit(res.status < 500, permit)
+          if (!res.ok) {
+            logger.debug(
+              { status: res.status, event: name },
+              'Plausible server event rejected',
+            )
+          }
+          return res.body?.cancel().catch(() => undefined)
+        },
+        (err: unknown) => {
+          settleCircuit(false, permit)
+          logger.debug({ err, event: name }, 'Plausible server event failed')
+        },
+      )
+      .catch(() => undefined)
       .finally(() => {
         inFlightEvents = Math.max(0, inFlightEvents - 1)
       })

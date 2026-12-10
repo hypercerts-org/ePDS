@@ -5,6 +5,7 @@ import {
   extractClientIp,
   mapOtpFailureReason,
   parsePlausibleEventUrl,
+  resetAnalyticsStateForTests,
   safeClientHost,
   trackServerEvent,
 } from '../lib/analytics.js'
@@ -16,6 +17,9 @@ const SAMPLE_EVENT_URL = new URL('https://analytics.hypercerts.org/api/event')
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+  resetAnalyticsStateForTests()
 })
 
 describe('parsePlausibleEventUrl', () => {
@@ -32,6 +36,8 @@ describe('parsePlausibleEventUrl', () => {
   })
 
   it('rejects empty, non-js, remote http, and malformed values', () => {
+    // undefined falls back to process.env, so clear any inherited value.
+    vi.stubEnv('PLAUSIBLE_SCRIPT_URL', undefined)
     expect(parsePlausibleEventUrl(undefined)).toBeNull()
     expect(parsePlausibleEventUrl('   ')).toBeNull()
     expect(parsePlausibleEventUrl('not-a-url')).toBeNull()
@@ -234,6 +240,89 @@ describe('trackServerEvent', () => {
       })
     }).not.toThrow()
     await Promise.resolve()
+  })
+})
+
+describe('trackServerEvent circuit breaker', () => {
+  const send = () => {
+    trackServerEvent('pageview', {
+      eventUrl: SAMPLE_EVENT_URL,
+      domain: 'auth.certified.one',
+      path: '/oauth/authorize',
+    })
+  }
+
+  /** Sends one event and waits until its outcome has been recorded. */
+  async function sendAndSettle(spy: { mock: { results: unknown[] } }) {
+    const before = spy.mock.results.length
+    send()
+    if (spy.mock.results.length === before) return
+    const result = spy.mock.results[before] as { value: Promise<unknown> }
+    await result.value.catch(() => undefined)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+
+  it('opens after 5 consecutive failures, then lets a single probe through after the cooldown', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let fail = true
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() =>
+        fail
+          ? Promise.reject(new Error('getaddrinfo EAI_AGAIN'))
+          : Promise.resolve(new Response(null, { status: 202 })),
+      )
+
+    for (let i = 0; i < 5; i++) await sendAndSettle(fetchSpy)
+    expect(fetchSpy).toHaveBeenCalledTimes(5)
+
+    // Open: further events are dropped without touching the network.
+    for (let i = 0; i < 10; i++) send()
+    expect(fetchSpy).toHaveBeenCalledTimes(5)
+
+    // After the cooldown, a failed probe re-opens the circuit.
+    vi.advanceTimersByTime(60_000)
+    await sendAndSettle(fetchSpy)
+    expect(fetchSpy).toHaveBeenCalledTimes(6)
+    send()
+    expect(fetchSpy).toHaveBeenCalledTimes(6)
+
+    // A successful probe closes it again.
+    vi.advanceTimersByTime(60_000)
+    fail = false
+    await sendAndSettle(fetchSpy)
+    send()
+    send()
+    expect(fetchSpy).toHaveBeenCalledTimes(9)
+  })
+
+  it('allows only one probe at a time while half-open', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.reject(new Error('timeout')))
+    for (let i = 0; i < 5; i++) await sendAndSettle(fetchSpy)
+
+    vi.advanceTimersByTime(60_000)
+    fetchSpy.mockImplementation(() => new Promise<Response>(() => undefined))
+    send()
+    send()
+    send()
+    expect(fetchSpy).toHaveBeenCalledTimes(6)
+  })
+
+  it('treats 4xx as reachable and 5xx as a failure', async () => {
+    let status = 400
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.resolve(new Response(null, { status })))
+    for (let i = 0; i < 10; i++) await sendAndSettle(fetchSpy)
+    expect(fetchSpy).toHaveBeenCalledTimes(10)
+
+    status = 503
+    for (let i = 0; i < 5; i++) await sendAndSettle(fetchSpy)
+    send()
+    expect(fetchSpy).toHaveBeenCalledTimes(15)
   })
 })
 

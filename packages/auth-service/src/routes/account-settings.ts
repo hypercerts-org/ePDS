@@ -234,8 +234,7 @@ export function createAccountSettingsRouter(
         pdsUrl,
         internalSecret,
       )
-      if (did && email) {
-        ctx.db.removeBackupEmail(did, email)
+      if (did && email && ctx.db.removeBackupEmail(did, email)) {
         recordAnalyticsEvent(ctx, 'Backup email removed', req)
       }
       res.redirect(303, '/account')
