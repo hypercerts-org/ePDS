@@ -49,7 +49,7 @@ import {
   socialSignInErrorCode,
 } from '../lib/social-sign-in-error.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
-import { safeClientHost, trackAuthEvent } from '../lib/analytics.js'
+import { safeClientHost, recordAnalyticsEvent } from '../lib/analytics.js'
 
 const logger = createLogger('auth:complete')
 
@@ -229,7 +229,7 @@ export function createCompleteRouter(
       { email, flowId },
       'New user (random mode): skipping handle picker, redirecting to epds-callback',
     )
-    trackAuthEvent(ctx, 'Sign up started', req, {
+    recordAnalyticsEvent(ctx, 'Sign up started', req, {
       handle_mode: 'random',
       client: safeClientHost(flow.clientId),
     })
@@ -254,7 +254,7 @@ export function createCompleteRouter(
     if (!flow) {
       logger.warn({ flowId }, 'auth_flow not found or expired')
       res.clearCookie(AUTH_FLOW_COOKIE)
-      trackAuthEvent(ctx, 'Sign in timed out', req, { stage: 'complete' })
+      recordAnalyticsEvent(ctx, 'Sign in timed out', req, { stage: 'complete' })
       await exitWithSignInTimeout(res)
       return
     }
@@ -270,7 +270,7 @@ export function createCompleteRouter(
         { flowId, error: req.query.error, code },
         'Social sign-in did not complete: returning to the login page',
       )
-      trackAuthEvent(ctx, 'Social sign-in failed', req, {
+      recordAnalyticsEvent(ctx, 'Social sign-in failed', req, {
         reason: code,
         provider,
       })
@@ -328,7 +328,7 @@ export function createCompleteRouter(
         { email: sessionEmail, flowId },
         'Refusing /auth/complete: session email is not verified',
       )
-      trackAuthEvent(ctx, 'Social sign-in failed', req, {
+      recordAnalyticsEvent(ctx, 'Social sign-in failed', req, {
         reason: 'email_unverified',
       })
       res.redirect(303, loginPageUrlWithError(flow, 'email_unverified'))
@@ -377,7 +377,7 @@ export function createCompleteRouter(
         { email, flowId, handleMode: flow.handleMode },
         'New user: redirecting to choose-handle',
       )
-      trackAuthEvent(ctx, 'Sign up started', req, {
+      recordAnalyticsEvent(ctx, 'Sign up started', req, {
         handle_mode: flow.handleMode ?? 'default',
         client: safeClientHost(flow.clientId),
       })
@@ -414,7 +414,7 @@ export function createCompleteRouter(
       { email, flowId, isNewAccount },
       'Bridge: redirecting to epds-callback',
     )
-    trackAuthEvent(ctx, 'Sign in completed', req, {
+    recordAnalyticsEvent(ctx, 'Sign in completed', req, {
       recovery: viaRecovery,
       client: safeClientHost(flow.clientId),
     })

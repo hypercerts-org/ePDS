@@ -285,7 +285,7 @@ export function trackServerEvent(
  * Convenience wrapper for route handlers holding an `AuthServiceContext` (or a
  * partial test mock). Reads the pre-parsed `plausibleEventUrl` and `hostname`.
  */
-export function trackAuthEvent(
+export function recordAnalyticsEvent(
   ctx: { plausibleEventUrl?: URL | null; config?: { hostname?: string } },
   name: AnalyticsEvent,
   req?: AnalyticsRequestLike,

@@ -22,7 +22,7 @@ import type { AuthServiceContext } from '../context.js'
 import { buildOtpInputFilter, buildOtpInputProps } from '../otp-input.js'
 import type { BetterAuthInstance } from '../better-auth.js'
 import { POWERED_BY_CSS, POWERED_BY_HTML } from '../lib/page-helpers.js'
-import { trackAuthEvent } from '../lib/analytics.js'
+import { recordAnalyticsEvent } from '../lib/analytics.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
 import {
   EMAIL_TYPO_GUARD_CSS,
@@ -55,7 +55,7 @@ export function createAccountLoginRouter(
       /* not logged in, continue */
     }
 
-    trackAuthEvent(ctx, 'pageview', req)
+    recordAnalyticsEvent(ctx, 'pageview', req)
     res.type('html').send(renderLoginForm({ csrfToken: res.locals.csrfToken }))
   })
 
@@ -78,7 +78,7 @@ export function createAccountLoginRouter(
       await auth.api.sendVerificationOTP({
         body: { email, type: 'sign-in' },
       })
-      trackAuthEvent(ctx, 'OTP sent', req, { flow: 'account' })
+      recordAnalyticsEvent(ctx, 'OTP sent', req, { flow: 'account' })
     } catch (err) {
       logger.error({ err, email }, 'Failed to send OTP via better-auth')
       // Anti-enumeration: show OTP form even on failure
@@ -125,7 +125,7 @@ export function createAccountLoginRouter(
       // code) instead of throwing; without this check a failed verification
       // would redirect to /account as if it had succeeded.
       if (!response.ok) {
-        trackAuthEvent(ctx, 'OTP failed', req, { flow: 'account' })
+        recordAnalyticsEvent(ctx, 'OTP failed', req, { flow: 'account' })
         res.type('html').send(
           renderOtpForm({
             email,
@@ -147,12 +147,12 @@ export function createAccountLoginRouter(
       if (setCookie) {
         res.setHeader('Set-Cookie', setCookie)
       }
-      trackAuthEvent(ctx, 'Account login', req)
+      recordAnalyticsEvent(ctx, 'Account login', req)
       res.redirect(303, '/account')
       return
     } catch (err: unknown) {
       logger.warn({ err, email }, 'OTP verification failed')
-      trackAuthEvent(ctx, 'OTP failed', req, { flow: 'account' })
+      recordAnalyticsEvent(ctx, 'OTP failed', req, { flow: 'account' })
       const errMsg = 'Verification failed. Please try again.'
       res.type('html').send(
         renderOtpForm({

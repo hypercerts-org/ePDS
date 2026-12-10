@@ -39,7 +39,7 @@ import {
   POWERED_BY_CSS,
   POWERED_BY_HTML,
 } from '../lib/page-helpers.js'
-import { safeClientHost, trackAuthEvent } from '../lib/analytics.js'
+import { safeClientHost, recordAnalyticsEvent } from '../lib/analytics.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
 
 const logger = createLogger('auth:choose-handle')
@@ -97,7 +97,9 @@ export function createChooseHandleRouter(
     if (!flow) {
       logger.warn({ flowId }, 'auth_flow not found or expired on choose-handle')
       res.clearCookie(AUTH_FLOW_COOKIE)
-      trackAuthEvent(ctx, 'Sign in timed out', req, { stage: 'choose_handle' })
+      recordAnalyticsEvent(ctx, 'Sign in timed out', req, {
+        stage: 'choose_handle',
+      })
       await cleanExit({
         res,
         clientId: null,
@@ -137,7 +139,9 @@ export function createChooseHandleRouter(
 
     if (!session?.user?.email) {
       logger.warn({ flowId }, 'No authenticated session on choose-handle')
-      trackAuthEvent(ctx, 'Sign in timed out', req, { stage: 'choose_handle' })
+      recordAnalyticsEvent(ctx, 'Sign in timed out', req, {
+        stage: 'choose_handle',
+      })
       // The flow row is still alive so we have a clientId to bounce
       // back to. User-paced timeout (most likely cause: better-auth
       // session expired while user was on the picker), not server fault.
@@ -228,7 +232,9 @@ export function createChooseHandleRouter(
       )
       // Cluster B: PAR died before the user even saw the picker.
       // We have flow.clientId, so bounce them back to the OAuth client.
-      trackAuthEvent(ctx, 'Sign in timed out', req, { stage: 'choose_handle' })
+      recordAnalyticsEvent(ctx, 'Sign in timed out', req, {
+        stage: 'choose_handle',
+      })
       await cleanExit({
         res,
         clientId: result.flow.clientId,
@@ -255,7 +261,9 @@ export function createChooseHandleRouter(
       ? await resolveClientBranding(clientId, ctx.config.trustedClients)
       : { customCss: null, customFaviconUrl: null, customFaviconUrlDark: null }
 
-    trackAuthEvent(ctx, 'pageview', req, { client: safeClientHost(clientId) })
+    recordAnalyticsEvent(ctx, 'pageview', req, {
+      client: safeClientHost(clientId),
+    })
     res
       .type('html')
       .send(
@@ -321,7 +329,9 @@ export function createChooseHandleRouter(
       )
       // Cluster B: PAR died while user was picking a handle. We have
       // flow.clientId, so bounce them back to the OAuth client.
-      trackAuthEvent(ctx, 'Sign in timed out', req, { stage: 'choose_handle' })
+      recordAnalyticsEvent(ctx, 'Sign in timed out', req, {
+        stage: 'choose_handle',
+      })
       await cleanExit({
         res,
         clientId: flow.clientId,
@@ -476,7 +486,7 @@ export function createChooseHandleRouter(
       { email, flowId, fullHandle },
       'Handle chosen: redirecting to epds-callback',
     )
-    trackAuthEvent(ctx, 'Handle chosen', req, {
+    recordAnalyticsEvent(ctx, 'Handle chosen', req, {
       client: safeClientHost(flow.clientId),
     })
     res.redirect(

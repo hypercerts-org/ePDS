@@ -78,7 +78,7 @@ import {
   renderOptionalStyleTag,
   renderFaviconTag,
 } from '../lib/page-helpers.js'
-import { safeClientHost, trackAuthEvent } from '../lib/analytics.js'
+import { safeClientHost, recordAnalyticsEvent } from '../lib/analytics.js'
 import { renderError } from '../lib/render-error.js'
 import {
   EMAIL_TYPO_GUARD_CSS,
@@ -428,7 +428,7 @@ export function createLoginPageRouter(
         { requestUri, clientId, target },
         'HYPER-268 session reuse: device session detected, redirecting to pds-core',
       )
-      trackAuthEvent(ctx, 'Session reused', req, {
+      recordAnalyticsEvent(ctx, 'Session reused', req, {
         client: safeClientHost(clientId),
       })
       res.redirect(302, target)
@@ -582,11 +582,11 @@ export function createLoginPageRouter(
           { flowId, clientId, provider: startSocialProvider },
           'Starting social sign-in: redirecting to the provider',
         )
-        trackAuthEvent(ctx, 'Auth started', req, {
+        recordAnalyticsEvent(ctx, 'Auth started', req, {
           initial_step: 'social',
           client: safeClientHost(effectiveClientId),
         })
-        trackAuthEvent(ctx, 'Social sign-in started', req, {
+        recordAnalyticsEvent(ctx, 'Social sign-in started', req, {
           provider: startSocialProvider,
         })
         res.redirect(302, start.url)
@@ -666,11 +666,11 @@ export function createLoginPageRouter(
       'Serving login page for auth_flow',
     )
 
-    trackAuthEvent(ctx, 'pageview', req, {
+    recordAnalyticsEvent(ctx, 'pageview', req, {
       client: safeClientHost(effectiveClientId),
     })
     if (!existingFlow) {
-      trackAuthEvent(ctx, 'Auth started', req, {
+      recordAnalyticsEvent(ctx, 'Auth started', req, {
         initial_step: initialStep,
         client: safeClientHost(effectiveClientId),
       })
