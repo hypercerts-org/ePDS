@@ -575,8 +575,19 @@ files, or take an online snapshot with `sqlite3 account.sqlite ".backup
 'account.snapshot.sqlite'"` (or `VACUUM INTO`). A plain file copy of a running
 database can be inconsistent.
 
+This describes the 0.5.34 → 0.5.66 hop. For 0.5.66 → 0.6.x see
+[the 0.6.6 follow-up](#follow-up-upgrade-to-atprotopds-066) below.
+
 ### Not verified here
 
 Full AiaB e2e (including the trusted-client consent-skip scenario in
 `features/consent-screen.feature` and the chooser scenarios), Google sign-in,
 and real-browser chooser DOM behaviour were not run as part of the code change.
+
+## Follow-up: upgrade to @atproto/pds 0.6.6
+
+Before running any 0.6.6 process, including `backfill:email-confirmed`, take a consistent snapshot of the full data volume. Keep `kem_key` files in later backups. The [spaces migration](../configuration.md#spaces-migration-background-plc-writer) adds roughly 96 KiB per account on scratch data.
+
+PDS 0.5.66 started on data migrated by 0.6.6 in scratch testing. PDS 0.5.61 and earlier require a pre-upgrade snapshot. Rolling back does not undo PLC writes or firehose events. Restoring a pre-upgrade snapshot after publishing can leave DID documents pointing to keys absent from the restored volume; that recovery was not tested. If accounts were deleted during rollback, recount migration progress after rolling forward.
+
+Browser sign-in passed for an untrusted loopback client against mock PLC. Trusted-client branding, session reuse, and production-scale migration were not verified in that run.

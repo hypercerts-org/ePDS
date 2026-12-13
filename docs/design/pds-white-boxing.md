@@ -7,6 +7,10 @@ arising from wrapping the PDS and modifying its behavior.
 
 Any upstream version bump should be checked against this list.
 
+## Last verified against
+
+PDS 0.6.6, OAuth provider 0.29.2, and provider UI 0.11.6. Runtime probes covered the callback's upstream calls. A browser run confirmed chooser enrichment, the account-switch control, and consent for an untrusted client. Trusted-client branding and session reuse were not verified in that run.
+
 ## Critical Risk (core authorization flow breaks)
 
 ### 1. `provider.requestManager` — not re-exported
@@ -304,7 +308,7 @@ Middleware intercepts HTML responses for `GET /oauth/authorize` and
 (a) appends each bound account's email next to its handle in the chooser UI,
 (b) hides upstream's "Sign up" button on the chooser (ePDS routes signup
 through auth-service, not upstream), and (c) rebinds upstream's "Another
-account" control (a native `<button>` in provider UI 0.10.3 and 0.11.2, previously
+account" control (a native `<button>` in provider UI 0.10.3 through 0.11.6, previously
 `<div role="button">`) with a capture-phase click listener that hard-navigates to
 `auth.<host>/oauth/authorize?prompt=login&<orig params>`, beating React's
 delegated root-level click handler and preventing the SPA from swapping

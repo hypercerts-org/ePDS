@@ -59,6 +59,27 @@ marked `[shared]` in the per-package `.env.example` files.
 | `EPDS_INVITE_CODE`                          | Pre-generated invite code for account creation (see [deployment.md](deployment.md#invite-codes))                                                      |
 | `PDS_INVITE_REQUIRED`                       | Whether invite codes are required for account creation (default `true`)                                                                               |
 
+### Spaces migration (background PLC writer)
+
+Leave the defaults on dev and production. The job updates each existing account's database, creates a `kem_key` file beside it, publishes the key to the DID document using the PDS rotation key, and emits one `#identity` event. New accounts publish the key when their DID is created.
+
+| Variable                                   | Behavior                                                                                                                                                                                              |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PDS_SPACES_MIGRATION`                     | `enabled` (default) runs the job. `disabled` stops publishing; account databases migrate on access. Use `complete` only after every account is published: activation can then require a matching key. |
+| `PDS_SPACES_MIGRATION_JITTER_WINDOW_MS`    | Maximum random delay before publishing starts (default 24 h). The start time is chosen on first boot and survives restarts.                                                                           |
+| `PDS_SPACES_MIGRATION_PUBLISH_INTERVAL_MS` | Delay between publications (default 4500 ms).                                                                                                                                                         |
+| `PDS_SPACES_MIGRATION_SWEEP_INTERVAL_MS`   | Delay between local account preparations (default 25 ms).                                                                                                                                             |
+
+A Spaces OAuth grant can prioritize an account. Priority publications bypass both the initial delay and the interval, so these settings do not cap PLC traffic.
+
+Monitor `spacesMigration` in `GET /xrpc/_health`. The PDS logs this job only with `LOG_ENABLED=true`. Accounts marked `unpublishable` are not retried automatically. After fixing the cause, re-queue the DID with `POST /xrpc/internal.pds.checkSpacesMigration` with PDS admin credentials, `Content-Type: application/json`, and a body like `{"did":"did:plc:..."}` (use the account’s DID). If counters drift, use `/xrpc/internal.pds.recountSpacesMigration` (`{"fix": true}` to apply corrections).
+
+See [backup and rollback notes](design/pds-0.5.34-upgrade.md#follow-up-upgrade-to-atprotopds-066) and the [PLC key rotation procedure](plc-key-rotation.md).
+
+### DNS resolution for user-supplied URLs
+
+Set `PDS_USE_SYSTEM_DNS_LOOKUP=true` to use system DNS lookup for user-supplied URLs, including OAuth client metadata and DID document service URLs. The default resolver does not read `/etc/hosts` or apply search domains.
+
 ### Trusted clients and consent skip
 
 | Variable                        | Description                                                                                                                                                                                                                                                                                  |
