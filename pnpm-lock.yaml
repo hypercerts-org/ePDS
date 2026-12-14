@@ -182,6 +182,9 @@ importers:
         specifier: ^7.0.5
         version: 7.0.5
     devDependencies:
+      '@atproto/xrpc-server':
+        specifier: 0.13.22
+        version: 0.13.22
       '@types/express':
         specifier: ^4.17.21
         version: 4.17.25
@@ -191,6 +194,9 @@ importers:
       '@types/serialize-javascript':
         specifier: ^5.0.4
         version: 5.0.4
+      jose:
+        specifier: 5.10.0
+        version: 5.10.0
       tsx:
         specifier: ^4.7.0
         version: 4.21.0

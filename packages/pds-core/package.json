@@ -28,9 +28,11 @@
     "serialize-javascript": "^7.0.5"
   },
   "devDependencies": {
+    "@atproto/xrpc-server": "0.13.22",
     "@types/express": "^4.17.21",
     "@types/node": "^22.0.0",
     "@types/serialize-javascript": "^5.0.4",
+    "jose": "5.10.0",
     "tsx": "^4.7.0",
     "typescript": "^5.3.3"
   }
