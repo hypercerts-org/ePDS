@@ -520,6 +520,51 @@ This contradicts the documented gotcha in AGENTS.md that passing `undefined`
 for password breaks FK constraints. This file may be dead code or a latent
 bug — needs investigation.
 
+## Local Patches
+
+### 21. pnpm patch: entryway account migration (`atproto#5831`)
+
+**Files:** `patches/@atproto__pds@0.6.6.patch`, `pnpm.patchedDependencies`
+in the root `package.json`
+
+Patches two compiled files in `@atproto/pds`:
+
+- `dist/api/com/atproto/server/createAccount.js`: in entryway mode
+  (`PDS_ENTRYWAY_URL` set), the entryway may create an account for an
+  existing DID without a `plcOp`, authorised by its service JWT. The account
+  starts deactivated, with no email or password. The PDS uses keys the
+  entryway reserved for the DID, or fresh ones.
+- `dist/api/com/atproto/identity/getRecommendedDidCredentials.js`: returns
+  `rotationKeys` only for did:plc.
+
+This is the same change as the staged PDS image hypercerts-entryway tests
+against (`Ashex/atproto@647e03e`, a port of
+[bluesky-social/atproto#5831](https://github.com/bluesky-social/atproto/pull/5831)).
+Upstream's final PR always makes fresh keys; the port keeps the
+reserved-key fallback so ePDS matches the entryway's tested PDS.
+
+Only the `createAccount` change is limited to entryway mode: a standalone
+ePDS never reaches it. The `getRecommendedDidCredentials` change applies on
+every PDS. It omits `rotationKeys` for non-did:plc accounts (did:web), with or
+without an entryway.
+
+**On every `@atproto/pds` bump:** if the new version includes #5831, the
+patch can go, but upstream's final PR ignores reserved keys and always makes
+fresh ones, so dropping the patch changes behaviour. Confirm with the entryway
+team first. Then delete the patch file and its `patchedDependencies` entry, and
+keep `entryway-migration-patch.test.ts` as a regression test for upstream's
+behaviour: rename it (for example `entryway-migration.test.ts`) and drop the
+reserved-keys case if fresh keys are acceptable. If no patches remain, also
+remove `COPY patches/` from the Dockerfiles.
+
+Otherwise run `pnpm patch @atproto/pds@<new>`, reapply the change in the edit
+directory it prints, then run `pnpm patch-commit <that edit directory>`.
+`pnpm install` fails if the patch does not apply. Every Dockerfile copies
+`patches/` before its frozen install; the e2e image build fails if one
+does not. `entryway-migration-patch.test.ts` boots a PDS in entryway mode and
+fails if either patched file is missing its change, or if `createAccount` stops
+using reserved keys.
+
 ## Mitigation Strategies
 
 1. **Pin `@atproto/*` versions exactly** in `package.json` (no `^` ranges)

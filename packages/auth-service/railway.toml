@@ -23,6 +23,7 @@ watchPatterns = [
   "/package.json",
   "/pnpm-workspace.yaml",
   "/pnpm-lock.yaml",
+  "/patches/**",
   "/tsconfig.json",
   # e2e test / feature changes produce a byte-identical image, but we still
   # need Railway to redeploy so the GitHub Actions e2e job (which gates on

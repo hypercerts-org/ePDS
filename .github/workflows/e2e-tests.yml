@@ -35,6 +35,7 @@ jobs:
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
+              - 'patches/**'
               - 'Dockerfile.*'
               - 'playwright.config.*'
               - '.github/workflows/e2e-tests.yml'

@@ -1,0 +1,109 @@
+diff --git a/dist/api/com/atproto/identity/getRecommendedDidCredentials.js b/dist/api/com/atproto/identity/getRecommendedDidCredentials.js
+index 203e436d8100f352d62d008a937a74cb36e100e7..abf72909b1a139c26e50cbeb02d817dd4166e4e7 100644
+--- a/dist/api/com/atproto/identity/getRecommendedDidCredentials.js
++++ b/dist/api/com/atproto/identity/getRecommendedDidCredentials.js
+@@ -1,3 +1,4 @@
++import { isDidPlc } from '@atproto/did';
+ import { com } from '../../../../lexicons/index.js';
+ export default function (server, ctx) {
+     server.add(com.atproto.identity.getRecommendedDidCredentials, {
+@@ -20,10 +21,14 @@ export default function (server, ctx) {
+             const alsoKnownAs = account?.handle
+                 ? [`at://${account.handle}`]
+                 : undefined;
+-            const plcRotationKey = ctx.cfg.entryway?.plcRotationKey ?? ctx.plcRotationKey.did();
+-            const rotationKeys = [plcRotationKey];
+-            if (ctx.cfg.identity.recoveryDidKey) {
+-                rotationKeys.unshift(ctx.cfg.identity.recoveryDidKey);
++            // Rotation keys only apply to did:plc
++            let rotationKeys;
++            if (isDidPlc(requester)) {
++                const plcRotationKey = ctx.cfg.entryway?.plcRotationKey ?? ctx.plcRotationKey.did();
++                rotationKeys = [plcRotationKey];
++                if (ctx.cfg.identity.recoveryDidKey) {
++                    rotationKeys.unshift(ctx.cfg.identity.recoveryDidKey);
++                }
+             }
+             const services = {
+                 atproto_pds: {
+diff --git a/dist/api/com/atproto/server/createAccount.js b/dist/api/com/atproto/server/createAccount.js
+index 230b9792b1d4e53f1b26c2faa17ba44cee7ea81d..8195d25e43018c01afab1e63a846340fd382c41c 100644
+--- a/dist/api/com/atproto/server/createAccount.js
++++ b/dist/api/com/atproto/server/createAccount.js
+@@ -30,7 +30,7 @@ export default function (server, ctx) {
+                 ? auth.credentials.did
+                 : null;
+             const { did, handle, email, password, inviteCode, signingKey, kemKey, plcOp, kemPublished, deactivated, } = ctx.entrywayClient
+-                ? await validateInputsForEntrywayPds(ctx, input.body)
++                ? await validateInputsForEntrywayPds(ctx, input.body, auth)
+                 : await validateInputsForLocalPds(ctx, input.body, requester);
+             await ctx.actorStore.create(did, signingKey, kemKey);
+             try {
+@@ -127,11 +127,14 @@ export default function (server, ctx) {
+         },
+     });
+ }
+-const validateInputsForEntrywayPds = async (ctx, input) => {
++const validateInputsForEntrywayPds = async (ctx, input, auth) => {
+     const handle = baseNormalizeAndValidate(input.handle);
+     const { did, plcOp } = input;
+-    if (!did || !plcOp) {
+-        throw new InvalidRequestError('non-entryway pds requires bringing a DID and plcOp');
++    if (!did) {
++        throw new InvalidRequestError('entryway pds requires bringing a DID');
++    }
++    if (!plcOp) {
++        return validateInputsForEntrywayMigration(ctx, did, handle, auth);
+     }
+     if (!check.is(plcOp, plc.def.operation)) {
+         throw new InvalidRequestError('invalid plc operation', 'IncompatibleDidDoc');
+@@ -192,6 +195,49 @@ const validateInputsForEntrywayPds = async (ctx, input) => {
+         deactivated: false,
+     };
+ };
++/**
++ * Migrating an existing account (did:plc or did:web) into a PDS that sits
++ * behind an entryway. The entryway owns the user's credentials and is
++ * responsible for verifying that the user controls the DID (e.g. via a service
++ * auth token minted by their current PDS) before calling this route with its
++ * own service JWT.
++ */
++const validateInputsForEntrywayMigration = async (ctx, did, handle, auth) => {
++    if (auth.credentials?.type !== 'entryway_service') {
++        throw new AuthRequiredError('entryway pds requires a plcOp, or entryway service auth to migrate an existing DID');
++    }
++    // the entryway is authoritative for handles, but the handle must still be
++    // available on this pds.
++    const existing = await ctx.accountManager.getAccount(handle, {
++        includeTakenDown: true,
++        includeDeactivated: true,
++    });
++    if (existing) {
++        throw new InvalidRequestError(`Handle already taken: ${handle}`, 'HandleNotAvailable');
++    }
++    // Keys the entryway reserved under the DID are used; otherwise new ones. The
++    // account's KEM key is reported by getRecommendedDidCredentials, and is the
++    // one a later identity operation may name (see submitPlcOperation).
++    const signingKey = (await ctx.actorStore.getReservedSigningKeypair(did)) ??
++        (await Secp256k1Keypair.create({ exportable: true }));
++    const kemKey = (await ctx.actorStore.getReservedKemKeypair(did)) ??
++        (await P256Keypair.create({ exportable: true }));
++    return {
++        did,
++        handle,
++        email: undefined,
++        password: undefined,
++        inviteCode: undefined,
++        signingKey,
++        kemKey,
++        plcOp: null,
++        // The DID document is not ours to change yet. The move names the key
++        // before activation; the PDS records it as published only when the
++        // entryway calls internal.pds.completeSpacesMigration.
++        kemPublished: false,
++        deactivated: true,
++    };
++};
+ const validateInputsForLocalPds = async (ctx, input, requester) => {
+     const { email, password, inviteCode } = input;
+     if (input.plcOp) {
