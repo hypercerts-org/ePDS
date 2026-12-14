@@ -64,7 +64,7 @@ For direct Deno use, pass `--report-dir PATH` (default `./reports`) and grant re
 
 ## Add the new key, including during a deployment outage
 
-Run only one rotation job at a time. Coordinate with any other service or operator that can write to the PLC directory.
+Run only one rotation job at a time. Coordinate with every PLC writer, including the PDS spaces-migration publisher (see the freeze step below). Verify that rotation preserves any existing `atproto_kem` verification method.
 
 ```bash
 scripts/rotate-plc-key.sh --phase add
@@ -157,7 +157,7 @@ docker inspect --format '{{.Config.WorkingDir}}' "$CONTAINER"
 
 ## When deployments recover: freeze, reconcile, and cut over
 
-1. Freeze signups and every other PLC writer. Build the final DID inventory, including accounts created during the outage. Preview and add the new key for each missing DID, verify every directory head, then publish identity events. Stop if anything fails.
+1. Freeze signups and every other PLC writer. Record the current `PDS_SPACES_MIGRATION` setting, including whether it is unset. Set `PDS_SPACES_MIGRATION=disabled`, redeploy every PDS replica, and verify `spacesMigration.publisher` is `disabled` (not `idle`) in `GET /xrpc/_health` on each. Build the final DID inventory, including accounts created during the outage. Preview and add the new key for each missing DID, verify every directory head, then publish identity events. Stop if anything fails.
 2. Change `PDS_PLC_ROTATION_KEY_K256_PRIVATE_KEY_HEX` to the new key and redeploy **every** PDS replica. Confirm a normal handle or account update is signed by the new key. Create a test account and confirm it uses the new key. Add that account to the final checks. Keep all PLC writers frozen. Neither script performs these checks for you.
 3. Only after those checks succeed, remove the old key and publish identity events again:
 
@@ -168,7 +168,7 @@ scripts/rotate-plc-key.sh --phase remove
 scripts/publish-identity.sh --target railway --apply
 ```
 
-The first and third commands are previews. Require a successful removal, then confirm that the final preview reports `unchanged`, the old key is absent, unrelated directory data is unchanged, and both streams show fresh identity events. Unfreeze writers only after all checks pass.
+The first and third commands are previews. Require a successful removal, then confirm that the final preview reports `unchanged`, the old key is absent, unrelated directory data is unchanged, and both streams show fresh identity events. Unfreeze writers only after all checks pass. Restore the previous `PDS_SPACES_MIGRATION` setting (unset it if it was unset) and redeploy every PDS replica (`docker compose up -d`, not `restart`, for Compose). Check `GET /xrpc/_health` on each replica: `spacesMigration.publisher` should report `disabled` or `complete` for those modes, and neither for `enabled` (the default).
 
 ## Stop or roll back safely
 
