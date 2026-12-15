@@ -591,3 +591,17 @@ Before running any 0.6.6 process, including `backfill:email-confirmed`, take a c
 PDS 0.5.66 started on data migrated by 0.6.6 in scratch testing. PDS 0.5.61 and earlier require a pre-upgrade snapshot. Rolling back does not undo PLC writes or firehose events. Restoring a pre-upgrade snapshot after publishing can leave DID documents pointing to keys absent from the restored volume; that recovery was not tested. If accounts were deleted during rollback, recount migration progress after rolling forward.
 
 Browser sign-in passed for an untrusted loopback client against mock PLC. Trusted-client branding, session reuse, and production-scale migration were not verified in that run.
+
+## Follow-up: upgrade to @atproto/pds 0.7.1
+
+PDS 0.7.1 ships bluesky-social/atproto#5831 and therefore needs no pnpm patch or extra Dockerfile handling. Move the exact companion pins together in `packages/pds-core/package.json`: `@atproto/pds` 0.7.1, `@atproto/oauth-provider` 0.30.0 and `@atproto/oauth-provider-ui` 0.11.7. Updating PDS alone installs duplicate OAuth provider copies and fails typechecking.
+
+No new database migration or lexicon change was found between 0.6.6 and 0.7.1. Boot probes produced identical account, sequencer and DID-cache schemas, `describeServer` output and OAuth authorization-server metadata. The 0.6.6 snapshot guidance above still applies because 0.7.1 ships in the same unreleased line.
+
+Minor upstream behavior changes now included:
+
+- `HEAD com.atproto.sync.getBlob` is answered from stored metadata for every blobstore; disk blob downloads keep the same body path.
+- Self-service account deletion is refused while the account is taken down.
+- An empty-string `takedownRef` now counts as a takedown in admin account status.
+- Admin account views omit `invites` and `invitedBy` when `PDS_INVITE_REQUIRED=false`.
+- `@atproto/oauth-provider` 0.30.0 removes unused constructor parameters and widens JWK types; ePDS's white-boxed call sites are unchanged. Provider UI 0.11.7 changes translations only.
