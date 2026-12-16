@@ -44,10 +44,12 @@ import { requireInternalEnv } from '../lib/require-internal-env.js'
 import { resolveRecoveryEmail } from '../lib/resolve-recovery-email.js'
 import {
   SOCIAL_PROVIDER_PARAM,
+  knownSocialProvider,
   loginPageUrlWithError,
   socialSignInErrorCode,
 } from '../lib/social-sign-in-error.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
+import { safeClientHost, recordAnalyticsEvent } from '../lib/analytics.js'
 
 const logger = createLogger('auth:complete')
 
@@ -188,6 +190,7 @@ export function createCompleteRouter(
    * Lifted out of the handler to keep its branch count down.
    */
   async function redirectNewUserRandomMode(
+    req: Request,
     res: Response,
     flow: {
       requestUri: string
@@ -226,6 +229,10 @@ export function createCompleteRouter(
       { email, flowId },
       'New user (random mode): skipping handle picker, redirecting to epds-callback',
     )
+    recordAnalyticsEvent(ctx, 'Sign up started', req, {
+      handle_mode: 'random',
+      client: safeClientHost(flow.clientId),
+    })
     res.redirect(303, url)
   }
 
@@ -247,6 +254,7 @@ export function createCompleteRouter(
     if (!flow) {
       logger.warn({ flowId }, 'auth_flow not found or expired')
       res.clearCookie(AUTH_FLOW_COOKIE)
+      recordAnalyticsEvent(ctx, 'Sign in timed out', req, { stage: 'complete' })
       await exitWithSignInTimeout(res)
       return
     }
@@ -257,10 +265,15 @@ export function createCompleteRouter(
     // this browser by an earlier sign-in must not be used instead.
     if (req.query.error !== undefined) {
       const code = socialSignInErrorCode(req.query.error)
+      const provider = knownSocialProvider(req.query[SOCIAL_PROVIDER_PARAM])
       logger.info(
         { flowId, error: req.query.error, code },
         'Social sign-in did not complete: returning to the login page',
       )
+      recordAnalyticsEvent(ctx, 'Social sign-in failed', req, {
+        reason: code,
+        provider,
+      })
       res.redirect(
         303,
         loginPageUrlWithError(flow, code, req.query[SOCIAL_PROVIDER_PARAM]),
@@ -315,6 +328,9 @@ export function createCompleteRouter(
         { email: sessionEmail, flowId },
         'Refusing /auth/complete: session email is not verified',
       )
+      recordAnalyticsEvent(ctx, 'Social sign-in failed', req, {
+        reason: 'email_unverified',
+      })
       res.redirect(303, loginPageUrlWithError(flow, 'email_unverified'))
       return
     }
@@ -341,7 +357,14 @@ export function createCompleteRouter(
       // Step 5a: skip the handle picker, let pds-core call
       // generateRandomHandle() (signalled by the absent `handle`
       // field in the signed callback).
-      await redirectNewUserRandomMode(res, flow, email, flowId, emailVerified)
+      await redirectNewUserRandomMode(
+        req,
+        res,
+        flow,
+        email,
+        flowId,
+        emailVerified,
+      )
       return
     }
 
@@ -354,6 +377,10 @@ export function createCompleteRouter(
         { email, flowId, handleMode: flow.handleMode },
         'New user: redirecting to choose-handle',
       )
+      recordAnalyticsEvent(ctx, 'Sign up started', req, {
+        handle_mode: flow.handleMode ?? 'default',
+        client: safeClientHost(flow.clientId),
+      })
       res.redirect(303, '/auth/choose-handle')
       return
     }
@@ -387,6 +414,10 @@ export function createCompleteRouter(
       { email, flowId, isNewAccount },
       'Bridge: redirecting to epds-callback',
     )
+    recordAnalyticsEvent(ctx, 'Sign in completed', req, {
+      recovery: viaRecovery,
+      client: safeClientHost(flow.clientId),
+    })
     res.redirect(303, redirectUrl)
   })
 

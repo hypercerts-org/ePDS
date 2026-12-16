@@ -20,6 +20,7 @@ import { getHandleByDid } from '../lib/get-handle-by-did.js'
 import { ensurePdsUrl } from '../lib/pds-url.js'
 import { renderError } from '../lib/render-error.js'
 import { POWERED_BY_CSS, POWERED_BY_HTML } from '../lib/page-helpers.js'
+import { recordAnalyticsEvent } from '../lib/analytics.js'
 import { hasVerifiedEmail } from '../lib/verified-email.js'
 
 const logger = createLogger('auth:account-settings')
@@ -92,6 +93,7 @@ export function createAccountSettingsRouter(
       logger.warn({ err }, 'Failed to list sessions')
     }
 
+    recordAnalyticsEvent(ctx, 'pageview', req)
     res.type('html').send(
       renderSettingsPage({
         did: did ?? '(unknown)',
@@ -149,6 +151,7 @@ export function createAccountSettingsRouter(
           pdsDomain: ctx.config.pdsHostname,
         })
 
+        recordAnalyticsEvent(ctx, 'Backup email added', req)
         res.redirect(303, '/account?success=backup_added')
       } catch (err) {
         logger.error({ err }, 'Failed to add backup email')
@@ -210,6 +213,7 @@ export function createAccountSettingsRouter(
     const verified = ctx.db.verifyBackupEmail(tokenHash)
 
     if (verified) {
+      recordAnalyticsEvent(ctx, 'Backup email verified', req)
       res.redirect(303, '/account?success=backup_verified')
     } else {
       res.redirect(303, '/account?error=verify_failed')
@@ -230,8 +234,8 @@ export function createAccountSettingsRouter(
         pdsUrl,
         internalSecret,
       )
-      if (did && email) {
-        ctx.db.removeBackupEmail(did, email)
+      if (did && email && ctx.db.removeBackupEmail(did, email)) {
+        recordAnalyticsEvent(ctx, 'Backup email removed', req)
       }
       res.redirect(303, '/account')
     },
@@ -249,6 +253,7 @@ export function createAccountSettingsRouter(
             body: { token: tokenToRevoke },
             headers: fromNodeHeaders(req.headers),
           })
+          recordAnalyticsEvent(ctx, 'Session revoked', req)
         } catch (err) {
           logger.warn({ err }, 'Failed to revoke session')
         }
@@ -266,6 +271,7 @@ export function createAccountSettingsRouter(
         await auth.api.revokeSessions({
           headers: fromNodeHeaders(req.headers),
         })
+        recordAnalyticsEvent(ctx, 'All sessions revoked', req)
       } catch (err) {
         logger.warn({ err }, 'Failed to revoke all sessions')
       }
@@ -279,6 +285,7 @@ export function createAccountSettingsRouter(
       await auth.api.signOut({
         headers: fromNodeHeaders(req.headers),
       })
+      recordAnalyticsEvent(ctx, 'Sign out', req)
     } catch {
       /* ignore */
     }
@@ -345,6 +352,7 @@ export function createAccountSettingsRouter(
           return
         }
 
+        recordAnalyticsEvent(ctx, 'Handle updated', req)
         res.redirect(303, '/account?success=handle_updated')
       } catch (err) {
         logger.error({ err }, 'Failed to update handle')
@@ -418,6 +426,7 @@ export function createAccountSettingsRouter(
           /* ignore */
         }
 
+        recordAnalyticsEvent(ctx, 'Account deleted', req)
         res.type('html').send(renderDeletedPage())
       } catch (err) {
         logger.error({ err }, 'Failed to delete account')

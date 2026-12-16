@@ -315,10 +315,12 @@ export class EpdsDb {
     return row?.did
   }
 
-  removeBackupEmail(did: string, email: string): void {
-    this.db
+  /** Returns true when a row was deleted. */
+  removeBackupEmail(did: string, email: string): boolean {
+    const result = this.db
       .prepare(`DELETE FROM backup_email WHERE did = ? AND email = ?`)
       .run(did, email.toLowerCase())
+    return result.changes > 0
   }
 
   // ── Rate Limiting ──
