@@ -74,7 +74,7 @@ A Spaces OAuth grant can prioritize an account. Priority publications bypass bot
 
 Monitor `spacesMigration` in `GET /xrpc/_health`. The PDS logs this job only with `LOG_ENABLED=true`. Accounts marked `unpublishable` are not retried automatically. After fixing the cause, re-queue the DID with `POST /xrpc/internal.pds.checkSpacesMigration` with PDS admin credentials, `Content-Type: application/json`, and a body like `{"did":"did:plc:..."}` (use the account’s DID). If counters drift, use `/xrpc/internal.pds.recountSpacesMigration` (`{"fix": true}` to apply corrections).
 
-See [backup and rollback notes](design/pds-0.5.34-upgrade.md#follow-up-upgrade-to-atprotopds-066) and the [PLC key rotation procedure](plc-key-rotation.md).
+See [backup and rollback notes](design/pds-upgrades.md#snapshot-and-rollback) and the [PLC key rotation procedure](plc-key-rotation.md).
 
 ### DNS resolution for user-supplied URLs
 
