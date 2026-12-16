@@ -311,7 +311,7 @@ the chooser" and "how a fresh signup would present itself".
 - [cross-client-session-reuse.md](./cross-client-session-reuse.md) — the
   PR this regression came from
 - `packages/auth-service/src/lib/session-reuse.ts` — Layer 1 fix site
-- `packages/pds-core/src/index.ts` — Layer 2 fix site (new pre-route
+- `packages/pds-core/src/epds-mode.ts` — Layer 2 fix site (new pre-route
   middleware mounted alongside the existing sec-fetch-site rewrite,
   cookie-domain, and chooser-enrichment middlewares)
 - `packages/pds-core/src/chooser-enrichment.ts` — unchanged by Layer 2;

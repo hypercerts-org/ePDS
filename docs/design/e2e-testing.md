@@ -43,7 +43,7 @@ HTTP-only dev mode:
 
 | File                                                   | Line | Code                                            |
 | ------------------------------------------------------ | ---- | ----------------------------------------------- |
-| `packages/pds-core/src/index.ts`                       | 296  | `` const authUrl = `https://${authHostname}` `` |
+| `packages/pds-core/src/epds-mode.ts`                   | 296  | `` const authUrl = `https://${authHostname}` `` |
 | `packages/auth-service/src/better-auth.ts`             | 78   | `` baseURL: `https://${authHostname}` ``        |
 | `packages/auth-service/src/better-auth.ts`             | 132  | `` baseURL: `https://${authHostname}` ``        |
 | `packages/auth-service/src/routes/complete.ts`         | 121  | `` `https://${ctx.config.hostname}` ``          |

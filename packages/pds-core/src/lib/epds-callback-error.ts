@@ -2,7 +2,7 @@
  * Error response logic for /oauth/epds-callback.
  *
  * Lives in its own module so the branching can be unit-tested without
- * spinning up the full pds-core stack. The handler in index.ts catches
+ * spinning up the full pds-core stack. The handler in epds-mode.ts catches
  * any failure inside the callback and delegates to handleCallbackError
  * with the captured redirect_uri/state from Step 2's requestManager.get().
  *

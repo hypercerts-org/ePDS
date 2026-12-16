@@ -322,7 +322,7 @@ describe('signCallback / verifyCallback with handle', () => {
   it('random-mode contract: omitting handle and passing handle=undefined produce the same signature', () => {
     // Pins the handle='' sentinel contract
     // @see auth-service/src/routes/complete.ts
-    // @see pds-core/src/index.ts
+    // @see pds-core/src/epds-mode.ts
     const secret = 'test-secret-32bytes-padding-here'
     const baseParams: CallbackParams = {
       request_uri: 'urn:ietf:params:oauth:request_uri:test',
