@@ -10,7 +10,7 @@ The permission list has a new look when you approve an app.
 
 **Client app developers:** If your trusted client's `branding.css` styles permission rows, re-check the consent screen.
 
-**Operators:** Before upgrading to `@atproto/pds` 0.7.1, snapshot the full data volume and budget about 96 KiB per account. ePDS 0.12.0 was tested on migrated data. Rollback does not undo PLC writes. Restoring a pre-upgrade snapshot after publication can leave DID documents pointing to missing keys; see the [rollback notes](https://github.com/hypercerts-org/ePDS/blob/main/docs/design/pds-upgrades.md#snapshot-and-rollback) for this untested recovery path.
+**Operators:** Before upgrading to `@atproto/pds` 0.7.1, snapshot the full data volume and budget about 96 KiB per account. ePDS 0.12.0 was tested on migrated data. Rollback does not undo PLC writes. Restoring a pre-upgrade snapshot after publication can leave DID documents pointing to missing keys; that recovery path is untested.
 
 - The background spaces migration writes to PLC. Track `spacesMigration` in `/xrpc/_health` and [pause it before rotating PLC keys](https://github.com/hypercerts-org/ePDS/blob/main/docs/plc-key-rotation.md#when-deployments-recover-freeze-reconcile-and-cut-over).
 - If your PDS relies on `/etc/hosts` or DNS search domains for OAuth client or DID-document lookups, set `PDS_USE_SYSTEM_DNS_LOOKUP=true`.

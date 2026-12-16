@@ -17,46 +17,6 @@ Keep these exact pins aligned in `packages/pds-core/package.json`:
 
 Node engine range: `^22.22.3 || ^24.11.1 || >=25.1.0` (matching `@atproto/pds`).
 
-## Upgrade procedure
-
-1. Pick the target `@atproto/pds` release and note the exact `@atproto/oauth-provider` and `@atproto/oauth-provider-ui` versions it resolves. Update all three exact pins in `packages/pds-core/package.json` together; check `packages/shared` for `@atproto-labs/fetch-node`.
-2. Compare upstream changes against [pds-white-boxing.md](pds-white-boxing.md) and inspect for new database migrations, lexicon changes, provider API removals, and behavior changes.
-3. Regenerate `pnpm-lock.yaml` with `pnpm install` and confirm the graph resolves one aligned copy of PDS, OAuth provider, and provider UI.
-4. Run the checks:
-
-   ```bash
-   pnpm format:check
-   pnpm lint
-   pnpm typecheck
-   pnpm build
-   pnpm test
-   pnpm test:coverage
-   ```
-
-5. Run AiaB e2e before releasing. CI runs the default profile and the serial `@otp-expiry` profile; locally:
-
-   ```bash
-   EPDS_E2E_PROJECT=epds-e2e-local EPDS_E2E_PROFILE=default pnpm test:e2e:atmosphere
-   ```
-
-6. Update this file’s stack table and add a version note for the new release, plus the white-boxing “Last verified against” line.
-7. Snapshot production data before deploying (see below). Deploy, confirm `/xrpc/_health`, health endpoints, and a real sign-in/OAuth/repo write, then keep the previous image and snapshot for rollback.
-
-## Snapshot and rollback
-
-Before an upgrade or any maintenance that can migrate data, take a consistent snapshot of the full data volume. Keep `kem_key` files in later backups.
-
-- For SQLite, stop pds-core then copy `account.sqlite` with its `-wal` and `-shm` files, or take an online snapshot with `sqlite3 account.sqlite ".backup 'account.snapshot.sqlite'"` (or `VACUUM INTO`). A plain copy of a running database can be inconsistent.
-- If startup fails before traffic or writes, preserve logs and the failed volume, then try the previous image against the same volume.
-- If behavior is wrong after traffic starts, stop writers and preserve the upgraded volume before deciding how to reconcile writes.
-- Restore a pre-upgrade snapshot only for confirmed data corruption or incompatible writes and only with explicit operator approval. Snapshot restoration discards post-snapshot writes.
-
-Rollback caveats:
-
-- The `008-account-email-auth-factor` migration added in 0.5.66 is one-way: a previous image refuses a database that has run it. Rolling back means restoring a pre-migration `account.sqlite` snapshot, losing writes made after that snapshot.
-- 0.6.6’s background spaces migration writes to PLC; it adds roughly 96 KiB per account on scratch data. Rolling back does not undo PLC writes or firehose events. Restoring a pre-upgrade snapshot after publication can leave DID documents pointing at keys absent from the restored volume; this recovery path was not tested. If accounts were deleted during rollback, recount migration progress after rolling forward.
-- Before rotating PLC keys, disable the spaces-migration publisher and coordinate with every PLC writer. See [PLC key rotation](../plc-key-rotation.md#when-deployments-recover-freeze-reconcile-and-cut-over).
-
 ## Version notes
 
 ### 0.6.6 → 0.7.1
@@ -71,7 +31,7 @@ PDS 0.7.1 ships bluesky-social/atproto#5831 and therefore needs no pnpm patch or
 
 ### 0.5.66 → 0.6.6
 
-Before running any 0.6.6 process, including `backfill:email-confirmed`, take a consistent snapshot of the full data volume (see above). PDS 0.5.66 started on data migrated by 0.6.6 in scratch testing; PDS 0.5.61 and earlier require a pre-upgrade snapshot.
+Before running any 0.6.6 process, including `backfill:email-confirmed`, take a consistent snapshot of the full data volume. PDS 0.5.66 started on data migrated by 0.6.6 in scratch testing; PDS 0.5.61 and earlier require a pre-upgrade snapshot.
 
 Browser sign-in passed for an untrusted loopback client against mock PLC. Trusted-client branding, session reuse, and production-scale migration were not verified in that run.
 
@@ -103,16 +63,3 @@ PDS 0.5.66 adds the one-way `008-account-email-auth-factor` migration to
 than rolling back in place, restore a pre-cutover snapshot. Full AiaB e2e
 (including trusted-client consent skip and chooser scenarios), Google sign-in,
 and real-browser chooser DOM behavior were not verified for that hop.
-
-## Validation checklist
-
-- Aligned single copies of PDS, OAuth provider, and provider UI in the lockfile.
-- `format:check`, `lint`, `typecheck`, `build`, `test`, `test:coverage`.
-- New-user random-handle signup, existing-user login, handle recovery, first client grant, expanded-scope consent, trusted signup consent skip, PAR keepalive, device-session reuse, account selection, consent/chooser previews, token exchange and authenticated XRPC.
-- Desktop and mobile rendering of custom email/OTP/handle pages and upstream consent/chooser pages, including CSP and client CSS ordering.
-- Docker image Node/Undici versions, `better-sqlite3` loading, startup against copied existing data, `/health` and `/xrpc/_health`, repo/identity operations, blob uploads, and previous-image startup against upgraded data.
-- AiaB default and `@otp-expiry` profiles.
-
-## Known evidence limits
-
-Previous upgrade assessments were source/static checks plus targeted scratch runs unless a version note says otherwise. Do not treat old screenshots, mocked tests, or host-only checks as runtime proof under a new dependency graph. Record exact image versions and AiaB results for each upgrade.
