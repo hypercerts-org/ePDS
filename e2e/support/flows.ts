@@ -95,7 +95,7 @@ export async function pickHandle(world: EpdsWorld): Promise<void> {
  * rather than breezing past it via createAccountViaOAuth.
  *
  * Intended for untrusted demo clients: trusted clients skip consent
- * entirely on sign-up (see packages/pds-core/src/index.ts step 5) and
+ * entirely on sign-up (see packages/pds-core/src/epds-mode.ts step 5) and
  * would land on /welcome instead of the consent screen, so calling this
  * against a trusted client will time out on the Authorize button wait.
  *

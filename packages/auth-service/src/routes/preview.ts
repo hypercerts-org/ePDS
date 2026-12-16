@@ -67,7 +67,7 @@ function fakeCsrfToken(): string {
  * Turn a bare hostname (e.g. `auth.localhost`, `auth.pds.example`) into
  * an absolute origin. `localhost` (and `*.localhost`) uses http; anything
  * else uses https. This mirrors how the rest of the codebase treats the
- * `*_HOSTNAME` vars — see packages/pds-core/src/index.ts where `pdsUrl`
+ * `*_HOSTNAME` vars — see packages/pds-core/src/epds-mode.ts where `pdsUrl`
  * is built the same way from `PDS_HOSTNAME`.
  */
 function hostnameToUrl(hostname: string): string {

@@ -11,11 +11,17 @@ Any upstream version bump should be checked against this list.
 
 PDS 0.7.1, OAuth provider 0.30.0, and provider UI 0.11.7. Source inspection and boot probes covered the callback's upstream calls on 0.7.1. The last browser run (on 0.6.6) confirmed chooser enrichment, the account-switch control, and consent for an untrusted client. Browser verification of 0.7.1, trusted-client branding, and session reuse remain unverified.
 
+## Entryway mode bypasses these paths
+
+`EPDS_MODE=entryway` starts pds-core through `packages/pds-core/src/entryway-mode.ts` instead of `packages/pds-core/src/epds-mode.ts`. It runs the stock `@atproto/pds` and installs none of the white-boxed ePDS code below: the OAuth provider internals, the `_router.stack` splices, the cookie, CSS and chooser rewrites, the `/oauth/epds-callback` and `/_internal/*` routes, and the AS metadata override. Items that name `epds-mode.ts` only matter in the default `epds` mode.
+
+Entryway mode still depends on `pds.ctx.accountManager.getAccount()` for `/tls-check` (item 6) and on public `@atproto/syntax` validators (`isValidHandle` for `/tls-check`, `isValidDid` for the `PDS_ENTRYWAY_DID` check; same family as item 11). It also reads `cfg.entryway` from the public `envToCfg()` result to confirm upstream entered entryway mode. Recheck these on every `@atproto/pds` bump.
+
 ## Critical Risk (core authorization flow breaks)
 
 ### 1. `provider.requestManager` — not re-exported
 
-**File:** `packages/pds-core/src/index.ts` (4 call sites)
+**File:** `packages/pds-core/src/epds-mode.ts` (4 call sites)
 
 `requestManager` is a `public readonly` property on `OAuthProvider`, but the
 `RequestManager` class is not re-exported from the package's `index.ts`, so
@@ -42,7 +48,7 @@ made private. The entire authorization code issuance flow stops working.
 
 ### 2. `provider.accountManager.createAccount()` signature and `upsertDeviceAccount`
 
-**File:** `packages/pds-core/src/index.ts` (3 call sites)
+**File:** `packages/pds-core/src/epds-mode.ts` (3 call sites)
 
 ```ts
 const { account } = await provider.accountManager.createAccount(
@@ -81,14 +87,14 @@ returning-user device binding fails.
 
 ### 3. `pds.ctx.oauthProvider`
 
-**File:** `packages/pds-core/src/index.ts`
+**File:** `packages/pds-core/src/epds-mode.ts`
 
 All OAuth provider access goes through `pds.ctx.oauthProvider`. If this
 property is renamed or made private, the entire ePDS integration is dead.
 
 ### 4. Express `_router.stack` manipulation
 
-**File:** `packages/pds-core/src/index.ts` (lines ~405–421)
+**File:** `packages/pds-core/src/epds-mode.ts` (lines ~405–421)
 
 The AS (Authorization Server) metadata override injects middleware by
 directly manipulating Express's undocumented `_router.stack` array:
@@ -109,7 +115,7 @@ be sent to the wrong URL.
 ### 5. `sec-fetch-site` validation on `/oauth/authorize`
 
 **File:** `packages/pds-core/src/lib/sec-fetch-site-rewrite.ts`,
-`packages/pds-core/src/index.ts`
+`packages/pds-core/src/epds-mode.ts`
 
 The upstream `@atproto/oauth-provider` validates the `sec-fetch-site` request
 header on `GET /oauth/authorize` and allows `same-origin`, `cross-site`, and
@@ -144,7 +150,7 @@ deployed.
 
 ### 6. `pds.ctx.accountManager` methods
 
-**File:** `packages/pds-core/src/index.ts` (multiple internal endpoints)
+**File:** `packages/pds-core/src/epds-mode.ts` (multiple internal endpoints)
 
 Methods accessed on the PDS-level account manager:
 
@@ -199,7 +205,7 @@ this entry and the exception in AGENTS.md's "Database" section.
 
 ### 7. `provider.deviceManager.load()`
 
-**File:** `packages/pds-core/src/index.ts`
+**File:** `packages/pds-core/src/epds-mode.ts`
 
 ```ts
 const deviceInfo = await provider.deviceManager.load(
@@ -214,7 +220,7 @@ and returns `{ deviceId, deviceMetadata }`. The double cast
 
 ### 8. PAR inactivity timeout assumption
 
-**Files:** `packages/pds-core/src/index.ts`, `packages/auth-service/src/routes/choose-handle.ts`
+**Files:** `packages/pds-core/src/epds-mode.ts`, `packages/auth-service/src/routes/choose-handle.ts`
 
 The `/_internal/ping-request` endpoint relies on:
 
@@ -231,7 +237,7 @@ The right fix is to upstream a public keepalive/refresh API on
 
 ### 9. OAuth consent tracking (consent-skip path)
 
-**File:** `packages/pds-core/src/index.ts`
+**File:** `packages/pds-core/src/epds-mode.ts`
 
 When `PDS_SIGNUP_ALLOW_CONSENT_SKIP` is enabled, the consent-skip code path
 uses several provider internals to issue an authorization code directly:
@@ -257,7 +263,7 @@ endpoint and does not use these internals.
 
 ### 10. `provider.metadata`
 
-**File:** `packages/pds-core/src/index.ts`
+**File:** `packages/pds-core/src/epds-mode.ts`
 
 ```ts
 res.json({ ...provider!.metadata, authorization_endpoint: '...' })
@@ -269,7 +275,7 @@ metadata fields.
 ### 15. Device-session cookie names for cross-subdomain rewrite
 
 **File:** `packages/pds-core/src/cookie-domain.ts`, wired in
-`packages/pds-core/src/index.ts`
+`packages/pds-core/src/epds-mode.ts`
 
 When `AUTH_HOSTNAME` is a subdomain of `PDS_HOSTNAME`, pds-core installs a
 middleware that rewrites outbound `Set-Cookie` headers to inject
@@ -301,7 +307,7 @@ a different Node API for writing `Set-Cookie`.
 ### 16. `/account` chooser HTML rewrite and `__deviceSessions` payload
 
 **File:** `packages/pds-core/src/chooser-enrichment.ts`, wired in
-`packages/pds-core/src/index.ts`
+`packages/pds-core/src/epds-mode.ts`
 
 Middleware intercepts HTML responses for `GET /oauth/authorize` and
 `GET /account*` and injects a `<script>` tag at the start of `<head>` that
@@ -399,7 +405,7 @@ pds-core back to the auth-service in a loop.
 ### 18. Welcome-page guard pre-routes `/oauth/authorize` and `/account*`
 
 **File:** `packages/pds-core/src/auth-ui-guard.ts`, wired in
-`packages/pds-core/src/index.ts`
+`packages/pds-core/src/epds-mode.ts`
 
 A pre-route Express middleware intercepts `GET /oauth/authorize` and
 `GET /account*` before upstream's signin handler runs, parses the
@@ -491,7 +497,7 @@ product constraints assume).
 
 ### 12. `HandleUnavailableError`
 
-**File:** `packages/pds-core/src/index.ts`
+**File:** `packages/pds-core/src/epds-mode.ts`
 
 ```ts
 import { HandleUnavailableError } from '@atproto/oauth-provider'

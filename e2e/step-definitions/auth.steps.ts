@@ -97,7 +97,7 @@ Given('a returning user has a PDS account', async function (this: EpdsWorld) {
 /**
  * Creates a PDS account via the trusted demo client, which records the
  * client as authorized via setAuthorizedClient as part of the sign-up
- * consent-skip flow (see packages/pds-core/src/index.ts step 5). Resets
+ * consent-skip flow (see packages/pds-core/src/epds-mode.ts step 5). Resets
  * the browser context afterwards so the actual test login starts fresh.
  *
  * After this step, the next login for world.testEmail will skip consent

@@ -68,7 +68,7 @@ OTP verify → /auth/complete →
 
 #### Step 1: Modify `epds-callback` to redirect through stock OAuth flow
 
-In `packages/pds-core/src/index.ts`, after account creation and
+In `packages/pds-core/src/epds-mode.ts`, after account creation and
 `upsertDeviceAccount`, instead of calling `requestManager.setAuthorized()`
 and building the redirect URL ourselves:
 

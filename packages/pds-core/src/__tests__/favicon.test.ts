@@ -2,7 +2,7 @@
  * Ensures every rendered `<head>` in the pds-core sources wires both
  * the light- and dark-mode Certified favicons. Mirrors the auth-service
  * favicon test, but scans the full pds-core `src/` tree because head
- * blocks here live across both route-level code (`index.ts`) and
+ * blocks here live across both route-level code (`epds-mode.ts`) and
  * standalone renderers (`lib/preview-consent.ts`) rather than a single
  * `routes/` dir.
  *
@@ -45,7 +45,7 @@ function walk(dir: string): string[] {
  * contain a full HTML document (recognizable by `<!doctype` or `<html`).
  * A plain whole-file match pulls `<head>`/`</head>` tokens out of code
  * comments and regex fragments (e.g. `chooser-enrichment.ts`, or the
- * hydration docblock in `index.ts`) and gives false matches.
+ * hydration docblock in `epds-mode.ts`) and gives false matches.
  *
  * The template-literal parser is intentionally naive — no `${}`
  * interpolation support needed since we only look for the static
