@@ -9,7 +9,7 @@ Any upstream version bump should be checked against this list.
 
 ## Last verified against
 
-PDS 0.6.6, OAuth provider 0.29.2, and provider UI 0.11.6. Runtime probes covered the callback's upstream calls. A browser run confirmed chooser enrichment, the account-switch control, and consent for an untrusted client. Trusted-client branding and session reuse were not verified in that run.
+PDS 0.7.1, OAuth provider 0.30.0, and provider UI 0.11.7. Source inspection and boot probes covered the callback's upstream calls on 0.7.1. The last browser run (on 0.6.6) confirmed chooser enrichment, the account-switch control, and consent for an untrusted client. Browser verification of 0.7.1, trusted-client branding, and session reuse remain unverified.
 
 ## Critical Risk (core authorization flow breaks)
 
