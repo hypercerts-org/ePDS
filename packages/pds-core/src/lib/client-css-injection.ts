@@ -133,8 +133,10 @@ export function installCssInjectionMiddleware(
   if (stack && layer) {
     const insertIdx = findInsertionIndex(stack)
     stack.splice(insertIdx, 0, layer)
+    // Log counts only: the client IDs themselves are not secret, but
+    // listing them spills configuration into logs for no diagnostic gain.
     deps.logger.info(
-      { trustedClients: deps.trustedClients, insertIdx },
+      { trustedClientCount: deps.trustedClients.length, insertIdx },
       'CSS injection middleware installed (default + trusted-client branding)',
     )
   }

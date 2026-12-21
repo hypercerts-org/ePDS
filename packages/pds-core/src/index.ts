@@ -1,7 +1,11 @@
 /**
- * ePDS Core
+ * pds-core entry point.
  *
- * Wraps the stock @atproto/pds with:
+ * One image, two runtime modes selected by `EPDS_MODE` (default `epds`):
+ *   - `epds`:     the full ePDS integration, set up below
+ *   - `entryway`: stock @atproto/pds behind an Entryway (see ./entryway-mode.ts)
+ *
+ * The ePDS setup wraps the stock @atproto/pds with:
  * - OAuth /epds-callback endpoint that issues authorization codes directly
  * - Modified AS metadata pointing authorization_endpoint to auth subdomain
  * - Account creation for new users (via PLC + repo init)
@@ -12,31 +16,31 @@
  *   3. User enters email, receives verification code, verifies
  *   4. Auth service redirects to pds.example/oauth/epds-callback
  *   5. ePDS callback: creates account if needed, issues code, redirects to client
+ *
+ * `EPDS_MODE=entryway` installs none of this; it returns from main() before
+ * any of the ePDS middleware or routes are wired.
  */
 import * as dotenv from 'dotenv'
 dotenv.config()
 
 // @atproto/pds reads PDS_PORT, not PORT.  On Railway the platform injects
 // PORT and uses it for healthchecks, so fall back to PORT when PDS_PORT is
-// not explicitly set.  This must happen before readEnv().
+// not explicitly set.  This must happen before readEnv(), in either mode.
 import { applyPdsPortFallback } from './lib/resolve-port.js'
-import { buildParLookupResponse } from './lib/par-lookup-response.js'
+import { resolveEpdsMode } from './lib/epds-mode.js'
+import { runEntrywayMode } from './entryway-mode.js'
 applyPdsPortFallback()
-
 import type * as http from 'node:http'
 import { randomBytes } from 'node:crypto'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { PDS, envToCfg, envToSecrets, readEnv } from '@atproto/pds'
+import { PDS } from '@atproto/pds'
 import { HandleUnavailableError } from '@atproto/oauth-provider/errors'
 import type { Account } from '@atproto/oauth-provider/store'
 import type { DidString } from '@atproto/syntax'
 import {
   canLookUpAccountByHandle,
   canCheckHandle,
-  canResolveHandle,
   isValidConstructedHandle,
   isEmailAddress,
 } from './lib/identifier-guards.js'
@@ -48,7 +52,6 @@ import {
   validateLocalPart,
   resolveClientMetadata,
   getClientCss,
-  getEpdsVersion,
   renderError,
   requireEnv,
 } from '@certified-app/shared'
@@ -77,22 +80,31 @@ import {
 import { installTestHooks } from './lib/test-hooks.js'
 import { buildPostCallbackAuthorizeUrl } from './lib/epds-callback-authorize.js'
 import { installPreviewRoutes } from './preview-routes.js'
-
-/* v8 ignore next 4 -- module-level init, only testable via e2e */
-const atprotoPdsPkg: { version: string } = JSON.parse(
-  readFileSync(
-    createRequire(import.meta.url).resolve('@atproto/pds/package.json'),
-    'utf8',
-  ),
-)
+import { buildParLookupResponse } from './lib/par-lookup-response.js'
+import { installOperationalRoutes } from './operational-routes.js'
+import { installShutdownHandlers, loadPdsConfig } from './stock-boot.js'
 
 const logger = createLogger('pds-core')
 
 async function main() {
-  const env = readEnv()
-  env.version ??= atprotoPdsPkg.version
-  const cfg = envToCfg(env)
-  const secrets = envToSecrets(env)
+  const mode = resolveEpdsMode()
+  logger.info({ mode }, 'Starting ePDS')
+  if (mode === 'entryway') {
+    await runEntrywayMode()
+    return
+  }
+
+  const { cfg, secrets } = loadPdsConfig()
+
+  // Upstream enters entryway mode whenever PDS_ENTRYWAY_URL is set, even
+  // with EPDS_MODE=epds, and then runs without a local OAuth provider. Refuse
+  // that mixed configuration instead of quietly starting a broken ePDS.
+  if (cfg.entryway) {
+    throw new Error(
+      'EPDS_MODE=epds is active but PDS_ENTRYWAY_URL is still set, so @atproto/pds would start in entryway mode without a local OAuth provider. ' +
+        'Unset PDS_ENTRYWAY_URL to run standalone ePDS, or set EPDS_MODE=entryway.',
+    )
+  }
 
   const authHostname = process.env.AUTH_HOSTNAME || 'auth.localhost'
   const handleDomain = process.env.PDS_HOSTNAME || 'localhost'
@@ -206,9 +218,9 @@ async function main() {
 
     if (!signatureValid) {
       // Distinguish expired from invalid to help with clock-skew debugging
-      const tsNum = parseInt(ts, 10)
+      const tsNum = Number.parseInt(ts, 10)
       const age = Math.floor(Date.now() / 1000) - tsNum
-      if (!isNaN(tsNum) && age > 5 * 60) {
+      if (!Number.isNaN(tsNum) && age > 5 * 60) {
         res.status(400).json({ error: 'Callback signature expired' })
       } else {
         res.status(403).json({ error: 'Invalid callback signature' })
@@ -1182,82 +1194,15 @@ async function main() {
   installTestHooks({ pds, app: pds.app, logger })
 
   // =========================================================================
-  // TLS check - used by Caddy on-demand TLS to verify handle ownership
+  // TLS check (Caddy on-demand TLS) and /health — shared with entryway mode
   // =========================================================================
 
-  pds.app.get('/tls-check', async (req, res) => {
-    await checkHandleRoute(pds, authHostname, req, res)
-  })
-
-  pds.app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'epds', version: getEpdsVersion() })
-  })
+  installOperationalRoutes(pds, { authHostname })
 
   await pds.start()
   logger.info({ port: cfg.service.port, pdsUrl, authHostname }, 'ePDS running')
 
-  const shutdown = async () => {
-    logger.info('ePDS shutting down')
-    await pds.destroy()
-    process.exit(0)
-  }
-
-  process.on('SIGTERM', shutdown)
-  process.on('SIGINT', shutdown)
-}
-
-/** Caddy on-demand TLS ask handler.
- *  Returns 200 if the domain is the PDS hostname, the auth subdomain, or a
- *  valid hosted handle, so Caddy knows it should provision a certificate for it. */
-async function checkHandleRoute(
-  pds: PDS,
-  authHostname: string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Express types not directly available in this package
-  req: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Express types not directly available in this package
-  res: any,
-) {
-  try {
-    const { domain } = req.query
-    if (!domain || typeof domain !== 'string') {
-      return res.status(400).json({
-        error: 'InvalidRequest',
-        message: 'bad or missing domain query param',
-      })
-    }
-    // Allow the PDS hostname and the auth subdomain through unconditionally
-    if (domain === pds.ctx.cfg.service.hostname || domain === authHostname) {
-      return res.json({ success: true })
-    }
-    const isHostedHandle = pds.ctx.cfg.identity.serviceHandleDomains.find(
-      (avail: string) => domain.endsWith(avail),
-    )
-    if (!isHostedHandle) {
-      return res.status(400).json({
-        error: 'InvalidRequest',
-        message: 'handles are not provided on this domain',
-      })
-    }
-    if (!canResolveHandle(domain)) {
-      return res.status(404).json({
-        error: 'NotFound',
-        message: 'handle not found for this domain',
-      })
-    }
-    const account = await pds.ctx.accountManager.getAccount(domain)
-    if (!account) {
-      return res.status(404).json({
-        error: 'NotFound',
-        message: 'handle not found for this domain',
-      })
-    }
-    return res.json({ success: true })
-  } catch (err) {
-    logger.error({ err }, 'check handle failed')
-    return res
-      .status(500)
-      .json({ error: 'InternalServerError', message: 'Internal Server Error' })
-  }
+  installShutdownHandlers(pds)
 }
 
 main().catch((err: unknown) => {
