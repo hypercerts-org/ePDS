@@ -251,6 +251,9 @@ remote ePDS cannot fetch an endpoint bound only to your local machine; use an
 HTTPS tunnel or deployed development URL. Loopback clients follow separate AT
 Protocol metadata rules and are not confidential clients.
 
+To test an app on localhost, see
+[Test from your own machine](https://docs.hypercerts.org/client-integration/sign-in-with-certified#test-from-your-own-machine).
+
 ## Forcing Fresh Sign-In
 
 Existing ePDS cookies may lead to account reuse or an account chooser. Put
