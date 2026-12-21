@@ -84,7 +84,7 @@ Set `PDS_USE_SYSTEM_DNS_LOOKUP=true` to use system DNS lookup for user-supplied 
 
 | Variable                        | Description                                                                                                                                                                                                                                                                                  |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PDS_OAUTH_TRUSTED_CLIENTS`     | Comma-separated list of OAuth `client_id` URLs. Trusted clients get relaxed consent handling and [branding injection](#branding-injection-css-and-favicon) (CSS + favicon). Has no effect on public clients (`token_endpoint_auth_method: "none"`).                                          |
+| `PDS_OAUTH_TRUSTED_CLIENTS`     | Comma-separated list of OAuth `client_id` URLs. Trusted clients get relaxed consent handling and [branding injection](#branding-injection-css-and-favicon) (CSS + favicon). Loopback clients still see the consent screen on every login.                                                    |
 | `PDS_SIGNUP_ALLOW_CONSENT_SKIP` | When `true` (or `1`), trusted clients whose metadata includes `"epds_skip_consent_on_signup": true` can skip the consent screen on initial sign-up. All three conditions must be met: this env var is truthy, the client is in `PDS_OAUTH_TRUSTED_CLIENTS`, and the client metadata opts in. |
 
 ### Branding injection (CSS and favicon)

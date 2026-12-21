@@ -253,9 +253,9 @@ HTTPS tunnel or deployed development URL.
 
 ### 6. Test From localhost
 
-The metadata above does not work with localhost URLs: the SDK rejects them. To
-test against Certified's staging server, set `EPDS_URL` to
-`https://dev.certified.app` and pick one:
+The metadata above does not work with localhost URLs: the SDK rejects them. Set
+`EPDS_URL` to the ePDS you test against (Certified's staging server is
+`https://dev.certified.app`) and pick one:
 
 **Loopback client**, for the sign-in flow and sessions. Nothing to publish:
 
@@ -270,18 +270,24 @@ const client = new NodeOAuthClient({
     scope: 'atproto', // plus the scopes your app needs
     redirect_uris: ['http://127.0.0.1:3000/api/oauth/callback'],
   }),
-  stateStore,
+  stateStore, // the two stores from step 2; in-memory is fine here
   sessionStore,
 })
 ```
 
 Leave out `keyset`, `private_key_jwt`, and the two routes in step 5. The callback
 must use `127.0.0.1` or `[::1]`, not `localhost`. Open the app on that same host,
-or its cookies are missing on the callback. Consent appears on every sign-in.
+or its cookies are missing on the callback. Safari also drops `__Host-` cookies
+over plain HTTP; remove that prefix and `Secure` for local runs only. Consent
+appears on every sign-in.
 
-**HTTPS tunnel**, for your real metadata: name, logo, Google, and signing key.
-Keep the confidential client and replace `yourapp.example.com` with a tunnel
-hostname that stays the same between runs.
+**HTTPS tunnel**, for your real metadata: logo, handle mode, Google, and signing
+key. Keep the confidential client and replace `yourapp.example.com` with a tunnel
+hostname that stays the same between runs. Open the app at that address too.
+ePDS caches metadata and keys for up to 10 minutes. Custom CSS, email templates,
+your name and logo on the consent screen, and skipping consent at sign-up also
+need the operator to trust your `client_id`; see
+[Local development](references/client-metadata.md#local-development).
 
 Full steps:
 [Test from your own machine](https://docs.hypercerts.org/client-integration/sign-in-with-certified#test-from-your-own-machine).
@@ -499,19 +505,19 @@ while debugging.
 
 ## Common Failures
 
-| Failure                                                                              | Likely cause                                                                 | Fix                                                                                                         |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `Invalid login_hint` during PAR                                                      | Email included in PAR body                                                   | Append email only after `authorize()` returns                                                               |
-| Fresh-login request still shows chooser                                              | `prompt=login` exists only in PAR                                            | Append it to returned authorization URL                                                                     |
-| `Invalid redirect_uri`                                                               | Callback missing from metadata, or wrong URI selected                        | Register exact URI; pass `redirect_uri` when not using first entry                                          |
-| `client_id not found`                                                                | ePDS cannot fetch metadata URL                                               | Use reachable HTTPS metadata URL or supported loopback client metadata                                      |
-| Callback returns 401 or loses state                                                  | In-memory store lost or request reached another instance                     | Use shared persistent state and session stores                                                              |
-| Consent appears every login                                                          | Public untrusted client                                                      | Use `private_key_jwt` or operator trust configuration. Expected with a loopback client; use an HTTPS tunnel |
-| `Use of "localhost" hostname is not allowed` or `URL must use the "https:" protocol` | localhost URL in client metadata                                             | See [Test From localhost](#6-test-from-localhost)                                                           |
-| New account has no profile                                                           | Profile record has not been created                                          | Use DID as display fallback; resolve handle separately when needed                                          |
-| OTP never arrives                                                                    | Unknown email, delivery delay, or ePDS mail configuration                    | Verify address and inspect ePDS operator logs without exposing secrets                                      |
-| Google button shows ePDS login page                                                  | `google` missing from `epds_social_providers`, or not configured by operator | Add it to client metadata; ask the operator whether Google is enabled                                       |
-| Google returns user to email-code page                                               | Address is not Gmail or on the Workspace organisation's primary domain       | Expected: ePDS only trusts addresses Google is authoritative for                                            |
+| Failure                                                                                                                          | Likely cause                                                                 | Fix                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `Invalid login_hint` during PAR                                                                                                  | Email included in PAR body                                                   | Append email only after `authorize()` returns                                                               |
+| Fresh-login request still shows chooser                                                                                          | `prompt=login` exists only in PAR                                            | Append it to returned authorization URL                                                                     |
+| `Invalid redirect_uri`                                                                                                           | Callback missing from metadata, or wrong URI selected                        | Register exact URI; pass `redirect_uri` when not using first entry                                          |
+| `client_id not found`                                                                                                            | ePDS cannot fetch metadata URL                                               | Use reachable HTTPS metadata URL or supported loopback client metadata                                      |
+| Callback returns 401 or loses state                                                                                              | In-memory store lost or request reached another instance                     | Use shared persistent state and session stores                                                              |
+| Consent appears every login                                                                                                      | Public untrusted client                                                      | Use `private_key_jwt` or operator trust configuration. Expected with a loopback client; use an HTTPS tunnel |
+| `Use of "localhost" hostname is not allowed`, `URL must use the "https:" protocol`, or `https: URL must not use a loopback host` | localhost URL in client metadata                                             | See [Test From localhost](#6-test-from-localhost)                                                           |
+| New account has no profile                                                                                                       | Profile record has not been created                                          | Use DID as display fallback; resolve handle separately when needed                                          |
+| OTP never arrives                                                                                                                | Unknown email, delivery delay, or ePDS mail configuration                    | Verify address and inspect ePDS operator logs without exposing secrets                                      |
+| Google button shows ePDS login page                                                                                              | `google` missing from `epds_social_providers`, or not configured by operator | Add it to client metadata; ask the operator whether Google is enabled                                       |
+| Google returns user to email-code page                                                                                           | Address is not Gmail or on the Workspace organisation's primary domain       | Expected: ePDS only trusts addresses Google is authoritative for                                            |
 
 ## Handles
 
