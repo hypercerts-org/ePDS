@@ -281,12 +281,10 @@ or its cookies are missing on the callback. Safari also drops `__Host-` cookies
 over plain HTTP; remove that prefix and `Secure` for local runs only. Consent
 appears on every sign-in.
 
-**HTTPS tunnel**, for your real metadata: logo, handle mode, Google, and signing
-key. Keep the confidential client and replace `yourapp.example.com` with a tunnel
-hostname that stays the same between runs. Open the app at that address too.
-ePDS caches metadata and keys for up to 10 minutes. Custom CSS, email templates,
-your name and logo on the consent screen, and skipping consent at sign-up also
-need the operator to trust your `client_id`; see
+**Public HTTPS address**, for your real metadata: logo, handle mode, Google, and
+signing key. Keep the confidential client and serve it from a preview deployment
+or an HTTPS tunnel whose address stays the same. ePDS caches metadata for up to
+10 minutes. Some features also need the operator's trust; see
 [Local development](references/client-metadata.md#local-development).
 
 Full steps:
