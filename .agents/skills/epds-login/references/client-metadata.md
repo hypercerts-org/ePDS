@@ -293,8 +293,18 @@ metadata encoding and public-client rules. Do not assume an ordinary
 `http://localhost/.../client-metadata.json` URL will be fetched successfully by
 a remote ePDS.
 
-A loopback client is never in `PDS_OAUTH_TRUSTED_CLIENTS`, so it gets the
-default sign-in page and the consent screen on every login. To test branding or
-consent skip locally, use a stable tunnel URL and ask the operator to add that
-client ID to the trusted list. The Hypercerts docs walk through all three paths:
+A loopback client has no metadata document, so ePDS shows its default sign-in
+page. Its approvals are never stored, so the consent screen appears on every
+login, even if an operator trusts it.
+
+An HTTPS tunnel is enough to test your logo, `brand_color`, handle mode, Google,
+and, with `private_key_jwt`, remembered consent. Only these also need the
+operator to add the full `client_id` URL to `PDS_OAUTH_TRUSTED_CLIENTS`:
+
+- `branding` (CSS and favicon) and custom email templates
+- your name and logo on the consent screen
+- `epds_skip_consent_on_signup`, which also needs
+  `PDS_SIGNUP_ALLOW_CONSENT_SKIP=true` on the PDS
+
+For a walkthrough against Certified's staging server, see
 [Test from your own machine](https://docs.hypercerts.org/client-integration/sign-in-with-certified#test-from-your-own-machine).
