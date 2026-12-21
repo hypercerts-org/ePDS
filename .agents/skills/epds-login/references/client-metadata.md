@@ -292,21 +292,3 @@ AT Protocol loopback clients are the only exception. They use a separate
 metadata encoding and public-client rules. Do not assume an ordinary
 `http://localhost/.../client-metadata.json` URL will be fetched successfully by
 a remote ePDS.
-
-A loopback client has no metadata document, so ePDS shows its default sign-in
-page. Its approvals are never stored, so the consent screen appears on every
-login, even if an operator trusts it.
-
-An HTTPS tunnel is enough to test your logo, `brand_color`, handle mode, Google,
-and, with `private_key_jwt`, remembered consent. Only these also need the
-operator to add the full `client_id` URL to `PDS_OAUTH_TRUSTED_CLIENTS`:
-
-- `branding` (CSS and favicon) and custom email templates
-- your name and logo on the consent screen
-- `epds_skip_consent_on_signup`, which also needs
-  `PDS_SIGNUP_ALLOW_CONSENT_SKIP=true` on the PDS
-
-For Certified's servers, email the `client_id` to team@hypercerts.org.
-
-For a walkthrough against Certified's staging server, see
-[Test from your own machine](https://docs.hypercerts.org/client-integration/sign-in-with-certified#test-from-your-own-machine).
