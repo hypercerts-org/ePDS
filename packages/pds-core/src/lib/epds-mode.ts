@@ -86,16 +86,29 @@ export function assertEntrywayEnv(env: NodeJS.ProcessEnv = process.env): void {
   const missing = ENTRYWAY_REQUIRED_ENV.filter((name) => !env[name]?.trim())
 
   const invalid: string[] = []
-  const url = env.PDS_ENTRYWAY_URL?.trim()
-  if (url && !isHttpUrl(url)) {
+  // Compare the raw value, not the trimmed copy: upstream reads the
+  // environment again and echoes the value verbatim, so whitespace we trim
+  // away during validation would still reach OAuth metadata and DID parsing.
+  const rawUrl = env.PDS_ENTRYWAY_URL ?? ''
+  const url = rawUrl.trim()
+  if (url && rawUrl !== url) {
+    invalid.push(
+      'PDS_ENTRYWAY_URL must not have leading or trailing whitespace',
+    )
+  } else if (url && !isHttpUrl(url)) {
     invalid.push('PDS_ENTRYWAY_URL must be an http(s) URL')
   } else if (url && !isOriginOnly(url)) {
     invalid.push(
       'PDS_ENTRYWAY_URL must be the Entryway origin with no trailing slash or path (e.g. https://entryway.example)',
     )
   }
-  const did = env.PDS_ENTRYWAY_DID?.trim()
-  if (did && !isValidDid(did)) {
+  const rawDid = env.PDS_ENTRYWAY_DID ?? ''
+  const did = rawDid.trim()
+  if (did && rawDid !== did) {
+    invalid.push(
+      'PDS_ENTRYWAY_DID must not have leading or trailing whitespace',
+    )
+  } else if (did && !isValidDid(did)) {
     invalid.push(
       'PDS_ENTRYWAY_DID must be a DID such as did:web:entryway.example',
     )
@@ -111,7 +124,7 @@ export function assertEntrywayEnv(env: NodeJS.ProcessEnv = process.env): void {
   throw new Error(
     `EPDS_MODE=entryway is set but the Entryway settings are not usable (${problems.join('; ')}). ` +
       `Set all of ${ENTRYWAY_REQUIRED_ENV.join(', ')} to the values from your Entryway onboarding, ` +
-      `or set EPDS_MODE=epds (or unset it) to run the standalone ePDS. ` +
+      `or set EPDS_MODE=epds (or unset it) and unset PDS_ENTRYWAY_URL to run the standalone ePDS. ` +
       `Refusing to start: without them the PDS would run standalone instead of behind the Entryway.`,
   )
 }

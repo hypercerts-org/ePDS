@@ -112,6 +112,9 @@ describe('assertEntrywayEnv', () => {
     expect(() => {
       assertEntrywayEnv({})
     }).toThrow(/Entryway onboarding.*EPDS_MODE=epds/)
+    expect(() => {
+      assertEntrywayEnv({})
+    }).toThrow(/set EPDS_MODE=epds \(or unset it\) and unset PDS_ENTRYWAY_URL/)
   })
 
   it('rejects a PDS_ENTRYWAY_URL that is not an http(s) URL', () => {
@@ -144,6 +147,16 @@ describe('assertEntrywayEnv', () => {
     )
   })
 
+  it.each([
+    ' https://entryway.example',
+    'https://entryway.example ',
+    '\thttps://entryway.example\n',
+  ])('rejects PDS_ENTRYWAY_URL %j with surrounding whitespace', (value) => {
+    expect(() => {
+      assertEntrywayEnv({ ...VALID_ENTRYWAY_ENV, PDS_ENTRYWAY_URL: value })
+    }).toThrow(/PDS_ENTRYWAY_URL must not have leading or trailing whitespace/)
+  })
+
   it('rejects a PDS_ENTRYWAY_DID that is not a DID', () => {
     expect(() => {
       assertEntrywayEnv({
@@ -151,6 +164,16 @@ describe('assertEntrywayEnv', () => {
         PDS_ENTRYWAY_DID: 'entryway.example',
       })
     }).toThrow(/PDS_ENTRYWAY_DID must be a DID/)
+  })
+
+  it.each([
+    ' did:web:entryway.example',
+    'did:web:entryway.example ',
+    '\tdid:web:entryway.example\n',
+  ])('rejects PDS_ENTRYWAY_DID %j with surrounding whitespace', (value) => {
+    expect(() => {
+      assertEntrywayEnv({ ...VALID_ENTRYWAY_ENV, PDS_ENTRYWAY_DID: value })
+    }).toThrow(/PDS_ENTRYWAY_DID must not have leading or trailing whitespace/)
   })
 
   it('does not echo setting values in the error', () => {
