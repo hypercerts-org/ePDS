@@ -64,6 +64,14 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+function isOriginOnly(value: string): boolean {
+  try {
+    return value === new URL(value).origin
+  } catch {
+    return false
+  }
+}
+
 /**
  * Check the settings `EPDS_MODE=entryway` needs, and throw one error naming
  * every problem so the operator can fix them in a single pass.
@@ -81,6 +89,10 @@ export function assertEntrywayEnv(env: NodeJS.ProcessEnv = process.env): void {
   const url = env.PDS_ENTRYWAY_URL?.trim()
   if (url && !isHttpUrl(url)) {
     invalid.push('PDS_ENTRYWAY_URL must be an http(s) URL')
+  } else if (url && !isOriginOnly(url)) {
+    invalid.push(
+      'PDS_ENTRYWAY_URL must be the Entryway origin with no trailing slash or path (e.g. https://entryway.example)',
+    )
   }
   const did = env.PDS_ENTRYWAY_DID?.trim()
   if (did && !isValidDid(did)) {

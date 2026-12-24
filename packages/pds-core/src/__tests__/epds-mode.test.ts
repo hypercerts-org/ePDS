@@ -122,6 +122,28 @@ describe('assertEntrywayEnv', () => {
     }
   })
 
+  it('accepts a PDS_ENTRYWAY_URL that is a plain http(s) origin', () => {
+    for (const value of ['https://entryway.example', 'http://localhost:3000']) {
+      expect(() => {
+        assertEntrywayEnv({ ...VALID_ENTRYWAY_ENV, PDS_ENTRYWAY_URL: value })
+      }).not.toThrow()
+    }
+  })
+
+  it.each([
+    'https://entryway.example/',
+    'https://entryway.example/path',
+    'https://entryway.example?x=1',
+    'https://entryway.example#frag',
+    'https://user:pass@entryway.example',
+  ])('rejects PDS_ENTRYWAY_URL %j that is not the bare origin', (value) => {
+    expect(() => {
+      assertEntrywayEnv({ ...VALID_ENTRYWAY_ENV, PDS_ENTRYWAY_URL: value })
+    }).toThrow(
+      /PDS_ENTRYWAY_URL must be the Entryway origin with no trailing slash or path/,
+    )
+  })
+
   it('rejects a PDS_ENTRYWAY_DID that is not a DID', () => {
     expect(() => {
       assertEntrywayEnv({
