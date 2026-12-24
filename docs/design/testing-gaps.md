@@ -20,15 +20,22 @@ pds-core callback, full OAuth flow).
 | `auth-service/context.ts`     | 0%       | Minimal glue class                                                     |
 | `auth-service/index.ts`       | 0%       | Express app assembly + `main()`                                        |
 | `demo/lib/auth.ts`            | ~51%     | Network-dependent resolution functions                                 |
-| `pds-core/index.ts`           | 0%       | Entire file — see below                                                |
+| `pds-core/index.ts`           | ~10%     | ePDS startup wiring in `main()`; only mode dispatch is unit-tested     |
+| `pds-core/entryway-mode.ts`   | 100%     | Stock PDS boot; `@atproto/pds` is mocked                               |
 
 ## Areas That Are Genuinely Hard to Unit Test
 
-### 1. `pds-core/src/index.ts` (0% — 658 lines)
+### 1. `pds-core/src/index.ts` (ePDS startup wiring)
+
+`index.ts` picks the runtime mode (`EPDS_MODE`) and returns early through
+`entryway-mode.ts` for `entryway`. Mode dispatch is unit-tested with the
+entryway runner and the PDS config read mocked; `entryway-mode.ts` is the
+small stock-PDS boot path and is tested with `@atproto/pds` mocked.
+Everything below concerns the ePDS path inside `main()`.
 
 **Why it's hard:**
 
-- The entire file is a monolithic `main()` function that creates a `PDS`
+- The ePDS path is a single ~1,100-line `main()` function that creates a `PDS`
   instance from `@atproto/pds`. `PDS.create()` requires a real SQLite
   database, a PLC directory, crypto keys, and a running HTTP server.
 - The `/oauth/epds-callback` handler calls deep into `@atproto/oauth-provider`
@@ -43,10 +50,8 @@ pds-core callback, full OAuth flow).
 - `verifyInternalSecret()` — a pure function (lines 433–440) that could be
   extracted and unit-tested. It uses `crypto.timingSafeEqual` on SHA-256
   hashes, which is straightforward to test in isolation.
-- `checkHandleRoute()` — could be tested if `PDS` context were mockable,
-  but the `pds.ctx.accountManager.getAccount()` and
-  `pds.ctx.cfg.identity.serviceHandleDomains` lookups make this hard
-  without a real PDS instance.
+- `checkHandleRoute()` — now in `operational-routes.ts` and unit-tested with a
+  stubbed PDS context (the `/health` and `/tls-check` routes both modes share).
 - `renderError()` — trivial HTML template, easy to extract and test.
 
 **Extracted and unit-tested:** the consent-skip redirect
@@ -56,8 +61,8 @@ provider behind it, remain integration/e2e territory.
 
 **Recommended strategy:**
 
-- Extract `verifyInternalSecret`, `checkHandleRoute`, and `renderError` into
-  a separate `lib/` module within pds-core so they can be unit-tested.
+- Keep extracting pure logic into `lib/` modules so it can be unit-tested
+  (`checkHandleRoute` and the mode helpers already are).
 - The callback handler and AS metadata override are integration-level
   concerns that should be covered by end-to-end tests (see
   `docs/design/e2e-testing.md`).

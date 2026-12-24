@@ -45,7 +45,8 @@ Feature: OAuth consent screen
   # login skips consent" path. Uses the untrusted demo deliberately —
   # the trusted demo would auto-authorize during sign-up via the
   # PDS_SIGNUP_ALLOW_CONSENT_SKIP path (setAuthorizedClient in
-  # pds-core/src/index.ts step 5) and silently paper over any bug in
+  # packages/pds-core/src/lib/consent-skip.ts, called from
+  # packages/pds-core/src/index.ts Step 5) and silently paper over any bug in
   # the explicit-click-Authorize grant-recording path.
   Scenario: Returning user skips consent for a previously-approved untrusted client
     Given a returning user has already approved the untrusted demo client
