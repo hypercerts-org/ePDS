@@ -1,5 +1,52 @@
 # ePDS
 
+## 0.13.0
+
+### Who should read this release
+
+- **End users:**
+  - [The permission list has a new look when you approve an app.](#v0.13.0-the-permission-list-has-a-new-look-when-you-approve-an-app)
+- **Client app developers:**
+  - [The permission list has a new look when you approve an app.](#v0.13.0-the-permission-list-has-a-new-look-when-you-approve-an-app)
+- **Operators:**
+  - [New `EPDS_MODE` setting lets the pds-core image run as a stock PDS behind an Entryway.](#v0.13.0-new-setting-lets-the-pds-core-image-run-as-a-stock-pds)
+  - [The permission list has a new look when you approve an app.](#v0.13.0-the-permission-list-has-a-new-look-when-you-approve-an-app)
+  - [Container startup no longer recursively `chown`s the entire `/data` volume; it repairs ownership of the SQLite databases instead and rejects symlinked paths.](#v0.13.0-container-startup-no-longer-recursively-s-the-entire-volume)
+
+### Minor Changes
+
+- <a id="v0.13.0-new-setting-lets-the-pds-core-image-run-as-a-stock-pds"></a> [#321](https://github.com/hypercerts-org/ePDS/pull/321) [`d1a15bc`](https://github.com/hypercerts-org/ePDS/commit/d1a15bcbe22c638ceb922441b2ddfeb4421c7e3d) Thanks [@Kzoeps](https://github.com/Kzoeps)! - New `EPDS_MODE` setting lets the pds-core image run as a stock PDS behind an Entryway.
+
+  **Affects:** Operators
+
+  **Operators:** Set `EPDS_MODE` to `epds` (the default when unset or empty, same behaviour as before) or `entryway`. Any other value stops startup with an error naming the allowed values.
+  - With `EPDS_MODE=entryway`, pds-core runs the stock `@atproto/pds` with no ePDS sign-in integration, and auth-service is not used. `/health` and `/tls-check` respond as before, so healthchecks and Caddy need no change.
+  - Entryway mode requires `PDS_ENTRYWAY_URL`, `PDS_ENTRYWAY_DID`, `PDS_ENTRYWAY_JWT_VERIFY_KEY_K256_PUBLIC_KEY_HEX` and `PDS_ENTRYWAY_PLC_ROTATION_KEY`. Startup fails and lists any that are missing or empty, so it never starts as a standalone PDS. `PDS_ENTRYWAY_URL` must be the Entryway origin with no trailing slash, path, or surrounding whitespace (e.g. `https://entryway.example`), and `PDS_ENTRYWAY_DID` must not have surrounding whitespace; upstream reads the raw values verbatim, so pds-core rejects them at startup instead of letting Entryway fail later with `metadata-mismatch`.
+  - `PDS_ENTRYWAY_ADMIN_TOKEN` is optional and takes the `inboundToken` from Entryway onboarding. Upstream `@atproto/pds` 0.7.1 reads it and constructs `entrywayAdminClient` from it, but does not currently invoke that client; when unset, it falls back to `PDS_ADMIN_PASSWORD`. In Docker Compose the top-level `.env` is shared with auth-service and Caddy, so supply the token through pds-core's own service environment (or rotate it if it was already in the shared file) to keep it scoped to pds-core.
+  - Your existing ePDS settings (`AUTH_HOSTNAME`, `EPDS_CALLBACK_SECRET`, `EPDS_INTERNAL_SECRET` and the rest) can stay set. They are ignored in entryway mode. To return to standalone ePDS, unset `EPDS_MODE` and `PDS_ENTRYWAY_URL`: upstream `@atproto/pds` enters Entryway mode whenever `PDS_ENTRYWAY_URL` is set, so pds-core refuses to start in `epds` mode while it is still set. Let in-flight sign-ins finish before switching; the switch removes the ePDS callback they return to.
+  - The flag does not onboard the PDS to the Entryway, import accounts, or move PLC authority. Do that separately before switching.
+
+- <a id="v0.13.0-the-permission-list-has-a-new-look-when-you-approve-an-app"></a> [#315](https://github.com/hypercerts-org/ePDS/pull/315) [`2cb4e16`](https://github.com/hypercerts-org/ePDS/commit/2cb4e167ec1740c612772106b05fce172cb9100d) Thanks [@Kzoeps](https://github.com/Kzoeps)! - The permission list has a new look when you approve an app.
+
+  **Affects:** End users, Client app developers, Operators
+
+  **End users:** Sign-in works as before; you don’t need to do anything differently.
+
+  **Client app developers:** If your trusted client's `branding.css` styles permission rows, re-check the consent screen.
+
+  **Operators:** Before upgrading to `@atproto/pds` 0.7.1, snapshot the full data volume and budget about 96 KiB per account. ePDS 0.12.0 was tested on migrated data. Rollback does not undo PLC writes. Restoring a pre-upgrade snapshot after publication can leave DID documents pointing to missing keys; that recovery path is untested.
+  - The background spaces migration writes to PLC. Track `spacesMigration` in `/xrpc/_health` and [pause it before rotating PLC keys](https://github.com/hypercerts-org/ePDS/blob/main/docs/plc-key-rotation.md#when-deployments-recover-freeze-reconcile-and-cut-over).
+  - If your PDS relies on `/etc/hosts` or DNS search domains for OAuth client or DID-document lookups, set `PDS_USE_SYSTEM_DNS_LOOKUP=true`.
+  - With `PDS_ENTRYWAY_URL` set, the bundled PDS now accepts an entryway `com.atproto.server.createAccount` call for an existing DID without a `plcOp` (the account starts deactivated with fresh keys). `com.atproto.identity.getRecommendedDidCredentials` omits `rotationKeys` for non-did:plc accounts. The default ePDS auth integration is still unsupported behind an entryway; set `EPDS_MODE=entryway` to run the stock PDS instead.
+
+### Patch Changes
+
+- <a id="v0.13.0-container-startup-no-longer-recursively-s-the-entire-volume"></a> [#324](https://github.com/hypercerts-org/ePDS/pull/324) [`e2e1964`](https://github.com/hypercerts-org/ePDS/commit/e2e19645a43a73361afca64b48d22915b5890e39) Thanks [@Kzoeps](https://github.com/Kzoeps)! - Container startup no longer recursively `chown`s the entire `/data` volume; it repairs ownership of the SQLite databases instead and rejects symlinked paths.
+
+  **Affects:** Operators
+
+  **Operators:** Startup now repairs ownership of the auth database at `DB_LOCATION` and the pds-core SQLite databases under `PDS_DATA_DIRECTORY` (`account.sqlite`, `sequencer.sqlite`, `did_cache.sqlite`) and their sidecars. Database directories must resolve canonically under `/data` with no symlinks or `.`/`..` segments; final-component symlinks are changed without following them.
+
 ## 0.12.0
 
 ### Who should read this release
