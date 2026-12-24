@@ -5,34 +5,6 @@ set -e
 mkdir -p /data
 chown appuser:appuser /data
 
-# Refuse paths whose parent directory (or any ancestor) is a symlink.
-# chown -h protects only the final component; a symlinked parent could
-# otherwise redirect root's chown outside the intended data directory.
-has_symlink_parent() {
-  sym_path="$1"
-  case "$sym_path" in
-    /*) sym_abs="$sym_path" ;;
-    *) sym_abs="${PWD%/}/$sym_path" ;;
-  esac
-  sym_parent="${sym_abs%/*}"
-  [ -n "$sym_parent" ] || return 1
-  sym_rest="${sym_parent#/}"
-  sym_prefix=""
-  while [ -n "$sym_rest" ]; do
-    case "$sym_rest" in
-      */*) sym_component="${sym_rest%%/*}"; sym_rest="${sym_rest#*/}" ;;
-      *) sym_component="$sym_rest"; sym_rest="" ;;
-    esac
-    if [ -n "$sym_component" ] && [ "$sym_component" != '.' ]; then
-      sym_prefix="$sym_prefix/$sym_component"
-      if [ -L "$sym_prefix" ]; then
-        return 0
-      fi
-    fi
-  done
-  return 1
-}
-
 # Repair ownership of an SQLite database and its sidecar files. A root shell
 # or volume restore can leave these root-owned, and SQLite needs write access
 # to open the database read-write. Use `chown -h` and never follow symlinks:
@@ -43,11 +15,43 @@ repair_sqlite() {
   if [ -z "$db_path" ] || [ "$db_path" = ':memory:' ]; then
     return 0
   fi
-  if has_symlink_parent "$db_path"; then
-    echo "Refusing to repair ownership through a symlinked parent directory: $db_path. Check PDS_DATA_DIRECTORY and the PDS_*_DB_LOCATION variables, and remove the symlink before restarting." >&2
+  case "$db_path" in
+    /*) ;;
+    *) db_path="${PWD%/}/$db_path" ;;
+  esac
+
+  found=
+  for suffix in '' '-wal' '-shm' '-journal'; do
+    if [ -e "$db_path$suffix" ] || [ -L "$db_path$suffix" ]; then
+      found=1
+      break
+    fi
+  done
+  [ -n "$found" ] || return 0
+
+  # Resolve the parent directory with realpath and require it to be the exact
+  # canonical path under the trusted /data volume. This rejects symlinked
+  # parents and unresolved `.` or `..` segments that could escape /data.
+  db_dir="$(dirname "$db_path")"
+  db_name="$(basename "$db_path")"
+  resolved_dir="$(realpath "$db_dir" 2>/dev/null)" || {
+    echo "Refusing to repair ownership: could not resolve database directory for $db_path. Check PDS_DATA_DIRECTORY and PDS_*_DB_LOCATION, and remove broken paths or symlinks before restarting." >&2
+    return 1
+  }
+  if [ "$resolved_dir" != "$db_dir" ]; then
+    echo "Refusing to repair ownership through an unresolved or symlinked database directory: $db_dir resolves to $resolved_dir. Use a canonical path under /data and remove symlinks before restarting." >&2
     return 1
   fi
-  for db_file in "$db_path" "$db_path-wal" "$db_path-shm" "$db_path-journal"; do
+  case "$resolved_dir" in
+    /data | /data/*) ;;
+    *)
+      echo "Refusing to repair ownership outside /data: $db_path resolves to $resolved_dir. Keep database paths under /data." >&2
+      return 1
+      ;;
+  esac
+
+  for suffix in '' '-wal' '-shm' '-journal'; do
+    db_file="$resolved_dir/$db_name$suffix"
     if [ -e "$db_file" ] || [ -L "$db_file" ]; then
       chown -h appuser:appuser "$db_file"
     fi
