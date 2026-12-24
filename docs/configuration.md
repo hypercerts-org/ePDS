@@ -44,6 +44,7 @@ marked `[shared]` in the per-package `.env.example` files.
 
 | Variable                                    | Description                                                                                                                                           |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EPDS_MODE`                                 | Runtime mode: `epds` (default) or `entryway`. See [Runtime mode](#runtime-mode-epds_mode).                                                            |
 | `PDS_PORT`                                  | Port for PDS Core. Resolved as `PDS_PORT` → `PORT` → `3000`, so platforms that inject `PORT` (e.g. Railway) work without a service-specific override. |
 | `PDS_DATA_DIRECTORY`                        | Path to data directory (default `/data`)                                                                                                              |
 | `PDS_DID_PLC_URL`                           | AT Protocol PLC directory URL (default `https://plc.directory`)                                                                                       |
@@ -58,6 +59,48 @@ marked `[shared]` in the per-package `.env.example` files.
 | `PDS_BLOBSTORE_DISK_LOCATION`               | Path to blob storage directory (default `/data/blobs`)                                                                                                |
 | `EPDS_INVITE_CODE`                          | Pre-generated invite code for account creation (see [deployment.md](deployment.md#invite-codes))                                                      |
 | `PDS_INVITE_REQUIRED`                       | Whether invite codes are required for account creation (default `true`)                                                                               |
+
+### Runtime mode (`EPDS_MODE`)
+
+The pds-core image runs in one of two modes, chosen by `EPDS_MODE`:
+
+| Value            | What runs                                                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `epds` (default) | The full ePDS integration: passwordless sign-in through auth-service, `/oauth/epds-callback`, branding and the other ePDS features described in this document. Unset or empty means `epds`.                              |
+| `entryway`       | The stock upstream `@atproto/pds` running behind an Entryway. None of the ePDS auth integration is installed, and [auth-service](../packages/auth-service/.env.example) is not used. Sign-in is handled by the Entryway. |
+
+Any other value stops startup with an error naming `EPDS_MODE` and the allowed values. Values are case-sensitive.
+
+In `entryway` mode all four of these are required. Startup fails and lists any that are missing or empty, so the process cannot quietly start as a standalone PDS:
+
+| Variable                                          | Description                                                                                                 |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `PDS_ENTRYWAY_URL`                                | Origin of the Entryway, e.g. `https://entryway.example` (no trailing slash or path). Also the OAuth issuer. |
+| `PDS_ENTRYWAY_DID`                                | DID of the Entryway, e.g. `did:web:entryway.example`.                                                       |
+| `PDS_ENTRYWAY_JWT_VERIFY_KEY_K256_PUBLIC_KEY_HEX` | Entryway's secp256k1 public key (hex) for verifying its JWTs.                                               |
+| `PDS_ENTRYWAY_PLC_ROTATION_KEY`                   | The Entryway's PLC rotation key, as given in your Entryway onboarding.                                      |
+
+Optional Entryway setting:
+
+| Variable                   | Description                                                                                                                                                                                                                                                                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PDS_ENTRYWAY_ADMIN_TOKEN` | The 32-byte base64url `inboundToken` generated by Entryway's PDS onboarding UI. Upstream `@atproto/pds` 0.7.1 reads it and constructs `entrywayAdminClient` from it, but does not currently invoke that client; when unset, upstream falls back to `PDS_ADMIN_PASSWORD`. Set it so the fallback does not reuse the admin password. |
+
+In Docker Compose, the top-level `.env` is injected into `core`, `auth` and `caddy`, so a value placed there reaches all three containers. Keep `PDS_ENTRYWAY_ADMIN_TOKEN` scoped to pds-core by supplying it through pds-core's own service environment (a Compose override for `core`, or the `pds-core` service on Railway) rather than the shared `.env`, and rotate it if it was already placed in a shared environment file.
+
+Use the values from your Entryway onboarding. `PDS_ENTRYWAY_URL` is echoed verbatim by upstream as the OAuth issuer and into `/.well-known/oauth-protected-resource`, while Entryway expects an exact `https:` origin with no trailing slash. pds-core rejects a trailing slash, path, query, fragment, credentials or leading/trailing whitespace at startup instead of letting Entryway fail later with `metadata-mismatch`. It also rejects leading/trailing whitespace in `PDS_ENTRYWAY_DID`, because upstream reads the raw environment value rather than a trimmed copy. Everything else this PDS needs (`PDS_HOSTNAME`, `PDS_JWT_SECRET`, `PDS_ADMIN_PASSWORD`, and so on) is still validated by upstream `@atproto/pds`, as in `epds` mode.
+
+Things to know when using `entryway`:
+
+- Your existing ePDS settings can stay in place and are ignored, so switching back needs no cleanup there. This covers `AUTH_HOSTNAME`, `EPDS_CALLBACK_SECRET`, `EPDS_INTERNAL_SECRET`, `PDS_OAUTH_TRUSTED_CLIENTS`, `PDS_SIGNUP_ALLOW_CONSENT_SKIP`, `PDS_PREVIEW_ROUTES` and `EPDS_TEST_HOOKS`. They are not required and do not cause errors.
+- To return to standalone ePDS, unset `EPDS_MODE` **and** `PDS_ENTRYWAY_URL`. Upstream `@atproto/pds` enters Entryway mode whenever `PDS_ENTRYWAY_URL` is set, so pds-core refuses to start in `epds` mode while `PDS_ENTRYWAY_URL` is still set and names the variable in the error. The other three required `PDS_ENTRYWAY_*` settings can stay.
+- Quiesce in-flight sign-ins before switching to `entryway`. The switch removes `/oauth/epds-callback` and the `/_internal/*` routes, so a flow auth-service has already accepted but not yet handed back to the PDS fails and the user has to start a fresh sign-in. `/health` stays green throughout and does not show in-flight flows.
+- `/health` and `/tls-check` keep working with the same responses, so healthchecks and Caddy's on-demand TLS policy need no change. `/tls-check` still approves `AUTH_HOSTNAME` (default `auth.localhost`) for certificate issuance, as before; it makes no request to it.
+- If `PDS_RATE_LIMITS_ENABLED=true`, add Entryway's egress IP(s) to `PDS_RATE_LIMIT_BYPASS_IPS`. Entryway's existing-stock account import reads `getSubjectStatus` per account in addition to batched `getAccountInfos`, and those admin calls come from Entryway's egress addresses.
+- On Railway, Entryway requires HTTPS on both `publicUrl` and `internalUrl`, while Railway's `*.railway.internal` addresses are plain HTTP. Register `internalUrl` equal to `publicUrl` (both HTTPS) and allowlist the PDS edge IP in Entryway's `PDS_REGISTRY_TARGETS`.
+- In Docker Compose, `docker-compose.yml` still gates `caddy` on `auth: condition: service_healthy` and the `Caddyfile` still proxies `AUTH_HOSTNAME` to `auth:3001`. Retiring `auth-service` after switching to `entryway` requires updating `docker-compose.yml` and `Caddyfile` separately.
+- OAuth discovery and sign-in are exactly what upstream serves. ePDS does not rewrite the authorization endpoint or add redirects, cookies, branding or `/_internal/*` routes.
+- The flag only changes how pds-core starts. It does not import accounts, move PLC authority, or register this PDS with the Entryway. Onboard and associate the PDS with the Entryway separately before switching.
 
 ### Spaces migration (background PLC writer)
 

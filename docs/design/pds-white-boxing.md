@@ -11,6 +11,12 @@ Any upstream version bump should be checked against this list.
 
 PDS 0.7.1, OAuth provider 0.30.0, and provider UI 0.11.7. Source inspection and boot probes covered the callback's upstream calls on 0.7.1. The last browser run (on 0.6.6) confirmed chooser enrichment, the account-switch control, and consent for an untrusted client. Browser verification of 0.7.1, trusted-client branding, and session reuse remain unverified.
 
+## Entryway mode bypasses these paths
+
+`EPDS_MODE=entryway` starts pds-core through `packages/pds-core/src/entryway-mode.ts` instead of running the ePDS boot in `packages/pds-core/src/index.ts`. It runs the stock `@atproto/pds` and installs none of the white-boxed ePDS code below: the OAuth provider internals, the `_router.stack` splices, the cookie, CSS and chooser rewrites, the `/oauth/epds-callback` and `/_internal/*` routes, and the AS metadata override. Items that name `index.ts` only matter in the default `epds` mode.
+
+Entryway mode still depends on `pds.ctx.accountManager.getAccount()` for `/tls-check` (item 6) and on public `@atproto/syntax` validators (`isValidHandle` for `/tls-check`, `isValidDid` for the `PDS_ENTRYWAY_DID` check; same family as item 11). It also reads `cfg.entryway` from the public `envToCfg()` result to confirm upstream entered entryway mode. Recheck these on every `@atproto/pds` bump.
+
 ## Critical Risk (core authorization flow breaks)
 
 ### 1. `provider.requestManager` — not re-exported

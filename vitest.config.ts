@@ -18,10 +18,10 @@ export default defineConfig({
       // Ratchet thresholds — update these whenever coverage increases.
       // See AGENTS.md for the ratcheting policy.
       thresholds: {
-        statements: 69,
-        branches: 69,
-        functions: 80,
-        lines: 68,
+        statements: 71,
+        branches: 70,
+        functions: 82,
+        lines: 70,
       },
     },
   },
